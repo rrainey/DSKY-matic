@@ -22,6 +22,8 @@ add_subdirectory(Apollo-Saturn-IB EXCLUDE_FROM_ALL)
 # submodule under Apollo-Saturn-IB/data/examples/.
 set(DSKYMATIC_AUDIO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/audio
     CACHE PATH "DSKY-matic audio assets (relay clicks, etc.)")
+set(DSKYMATIC_SATURN_MODEL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/data/saturn_ib"
+    CACHE PATH "Saturn IB OBJ/MTL model directory for the launch vehicle inset")
 
 # ---------------------------------------------------------------------------
 # dskymatic_audio: OpenAL+alut sound wrapper, vendored from ~/src/dsky-hw
@@ -54,7 +56,10 @@ add_library(dskymatic_core STATIC
     src/core/dsky_dispatch.cpp
     src/core/flasher.cpp
     src/core/map_view.cpp
+    src/core/vehicle_inset.cpp
 )
+target_compile_definitions(dskymatic_core PUBLIC
+    DSKYMATIC_SATURN_MODEL_DIR="${DSKYMATIC_SATURN_MODEL_DIR}")
 target_include_directories(dskymatic_core PUBLIC
     src/core
     Apollo-Saturn-IB/third_party

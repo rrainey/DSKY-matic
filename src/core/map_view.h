@@ -27,6 +27,8 @@
 #include <memory>
 #include <string>
 
+#include "vehicle_inset.h"
+
 namespace dskymatic {
 
 class MapView {
@@ -41,6 +43,11 @@ public:
      *  'earth/gshhs_i_land.bin' etc.  Returns true on success; prints
      *  per-file errors on failure. */
     bool init(const std::string &data_dir);
+
+    /** Load the 3D Saturn IB vehicle model for the lower-right inset.
+     *  Must be called with an active OpenGL context.  Non-fatal if not
+     *  called or if loading fails (the inset is simply omitted). */
+    bool init_vehicle_model(const std::string &model_dir);
 
     /** Push one trajectory sample.  sim_elapsed_sec is monotonic.
      *  Position is in Earth-fixed (ECEF) geographic coordinates — same
@@ -71,7 +78,8 @@ public:
                 double display_altitude_m,
                 double display_velocity_mps,
                 int year, int month, int day,
-                int hour, int minute, double second);
+                int hour, int minute, double second,
+                const VehicleInsetState *vehicle_state = nullptr);
 
 private:
     struct Impl;

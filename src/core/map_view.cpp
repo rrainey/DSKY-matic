@@ -537,10 +537,15 @@ struct MapView::Impl {
     LineBuf coast;
 
     std::vector<Sample> samples;
+    VehicleInset        vehicle_inset;
 };
 
 MapView::MapView() : m_impl(std::make_unique<Impl>()) {}
 MapView::~MapView() = default;
+
+bool MapView::init_vehicle_model(const std::string &model_dir) {
+    return m_impl->vehicle_inset.init(model_dir);
+}
 
 bool MapView::init(const std::string &data_dir) {
     std::string base = data_dir + "/earth/";
@@ -571,7 +576,8 @@ void MapView::render(float x_scene, float y_scene, float w_scene, float h_scene,
                      double display_altitude_m,
                      double display_velocity_mps,
                      int year, int month, int day,
-                     int hour, int minute, double sec)
+                     int hour, int minute, double sec,
+                     const VehicleInsetState *vehicle_state)
 {
     if (!m_impl->loaded) return;
 
@@ -836,6 +842,23 @@ void MapView::render(float x_scene, float y_scene, float w_scene, float h_scene,
                                  tl_label_h, e.label, g, g, g);
             }
         }
+    }
+
+    // 9. Lower-right monochrome Saturn IB vehicle inset, occupying roughly
+    //    1/6 of the overview window area, sitting just above the timeline.
+    if (vehicle_state && m_impl->vehicle_inset.loaded()) {
+        const float inset_margin = 10.0f;
+        const float inset_bottom = tl_y + 18.0f;  // clears timeline ticks (tl_y + 8)
+        float inset_side = std::sqrt(static_cast<float>(px_w) *
+                                     static_cast<float>(px_h) / 6.0f);
+        const float max_side_h = std::max(1.0f, static_cast<float>(px_h) - inset_bottom - 60.0f);
+        const float max_side_w = std::max(1.0f, static_cast<float>(px_w) * 0.45f);
+        inset_side = std::min({inset_side, max_side_h, max_side_w});
+        const int inset_w = std::max(1, static_cast<int>(std::round(inset_side)));
+        const int inset_h = inset_w;
+        const int inset_x = vp_x + px_w - static_cast<int>(inset_margin) - inset_w;
+        const int inset_y = vp_y + static_cast<int>(std::round(inset_bottom));
+        m_impl->vehicle_inset.render(inset_x, inset_y, inset_w, inset_h, *vehicle_state);
     }
 
     restore_gl(saved);

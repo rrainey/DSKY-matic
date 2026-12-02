@@ -1,0 +1,175 @@
+# Apollo Saturn IB SA-205 materials (FED-STD-595 + UV-mapped textures).
+# Diffuse texture paths are relative to export/.
+
+newmtl paint_white
+Ka 0.965 0.965 0.949
+Kd 0.965 0.965 0.949
+Ks 0.040 0.040 0.040
+Ns 35.2
+d 1.000
+illum 2
+
+newmtl paint_black
+Ka 0.094 0.098 0.110
+Kd 0.094 0.098 0.110
+Ks 0.040 0.040 0.040
+Ns 44.8
+d 1.000
+illum 2
+
+newmtl paint_red
+Ka 0.729 0.071 0.125
+Kd 0.729 0.071 0.125
+Ks 0.040 0.040 0.040
+Ns 40.0
+d 1.000
+illum 2
+
+newmtl paint_yellow
+Ka 0.961 0.722 0.000
+Kd 0.961 0.722 0.000
+Ks 0.040 0.040 0.040
+Ns 40.0
+d 1.000
+illum 2
+
+newmtl paint_silver
+Ka 0.714 0.729 0.753
+Kd 0.714 0.729 0.753
+Ks 0.267 0.267 0.267
+Ns 92.8
+d 1.000
+illum 2
+
+newmtl paint_steel
+Ka 0.440 0.455 0.480
+Kd 0.440 0.455 0.480
+Ks 0.313 0.313 0.313
+Ns 99.2
+d 1.000
+illum 2
+
+newmtl paint_dark_metal
+Ka 0.200 0.210 0.225
+Kd 0.200 0.210 0.225
+Ks 0.215 0.215 0.215
+Ns 72.0
+d 1.000
+illum 2
+
+newmtl paint_nozzle_interior
+Ka 0.115 0.110 0.115
+Kd 0.115 0.110 0.115
+Ks 0.128 0.128 0.128
+Ns 24.0
+d 1.000
+illum 2
+
+newmtl mat_sib_tank_black
+Ka 1.000 1.000 1.000
+Kd 1.000 1.000 1.000
+Ks 0.040 0.040 0.040
+Ns 41.6
+d 1.000
+illum 2
+map_Kd textures/sib_tank_black.png
+
+newmtl mat_sib_tank_white
+Ka 1.000 1.000 1.000
+Kd 1.000 1.000 1.000
+Ks 0.040 0.040 0.040
+Ns 35.2
+d 1.000
+illum 2
+map_Kd textures/sib_tank_white.png
+
+newmtl mat_sib_skirt
+Ka 1.000 1.000 1.000
+Kd 1.000 1.000 1.000
+Ks 0.076 0.076 0.076
+Ns 51.2
+d 1.000
+illum 2
+map_Kd textures/sib_skirt.png
+
+newmtl mat_sib_fins
+Ka 1.000 1.000 1.000
+Kd 1.000 1.000 1.000
+Ks 0.055 0.055 0.055
+Ns 44.8
+d 1.000
+illum 2
+map_Kd textures/sib_fins.png
+
+newmtl mat_interstage_ext
+Ka 1.000 1.000 1.000
+Kd 1.000 1.000 1.000
+Ks 0.040 0.040 0.040
+Ns 41.6
+d 1.000
+illum 2
+map_Kd textures/interstage_ext.png
+
+newmtl mat_interstage
+Ka 1.000 1.000 1.000
+Kd 1.000 1.000 1.000
+Ks 0.040 0.040 0.040
+Ns 41.6
+d 1.000
+illum 2
+map_Kd textures/interstage.png
+
+newmtl mat_sivb_aft_skirt
+Ka 1.000 1.000 1.000
+Kd 1.000 1.000 1.000
+Ks 0.040 0.040 0.040
+Ns 41.6
+d 1.000
+illum 2
+map_Kd textures/sivb_aft_skirt.png
+
+newmtl mat_sivb_tank
+Ka 1.000 1.000 1.000
+Kd 1.000 1.000 1.000
+Ks 0.040 0.040 0.040
+Ns 35.2
+d 1.000
+illum 2
+map_Kd textures/sivb_tank.png
+
+newmtl mat_sivb_fwd_skirt
+Ka 1.000 1.000 1.000
+Kd 1.000 1.000 1.000
+Ks 0.040 0.040 0.040
+Ns 41.6
+d 1.000
+illum 2
+map_Kd textures/sivb_fwd_skirt.png
+
+newmtl mat_iu
+Ka 1.000 1.000 1.000
+Kd 1.000 1.000 1.000
+Ks 0.040 0.040 0.040
+Ns 41.6
+d 1.000
+illum 2
+map_Kd textures/iu_shell.png
+
+newmtl mat_sla
+Ka 1.000 1.000 1.000
+Kd 1.000 1.000 1.000
+Ks 0.040 0.040 0.040
+Ns 35.2
+d 1.000
+illum 2
+map_Kd textures/sla_cone.png
+
+newmtl mat_sm
+Ka 1.000 1.000 1.000
+Kd 1.000 1.000 1.000
+Ks 0.175 0.175 0.175
+Ns 83.2
+d 1.000
+illum 2
+map_Kd textures/sm_body.png
+

@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -505,12 +506,70 @@ static void display() {
         now.GetDate(&y, &mo, &d, &h, &mi, &se);
 
         double t_sim = sim::GetSimClock()->GetElapsedTime();
+
+        // Populate ECI pose / staging state for the monochrome Saturn IB inset.
+        dskymatic::VehicleInsetState vst;
+        vst.sim_elapsed_sec    = t_sim;
+        vst.liftoff_offset_sec = g_lv->GetModelInputs()
+                                     ? g_lv->GetModelInputs()->T_L_prime_sec
+                                     : 300.0;
+        vst.liftoff            = (o->bLiftoff != 0);
+        vst.year = y; vst.month = mo; vst.day = d;
+        vst.hour = h; vst.minute = mi; vst.second = se;
+
+        auto eci_valid = [](const double p[3]) {
+            return std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]) &&
+                   (p[0]*p[0] + p[1]*p[1] + p[2]*p[2]) > 1e10;
+        };
+        auto quat_valid = [](const double q[4]) {
+            return std::isfinite(q[0]) && std::isfinite(q[1]) &&
+                   std::isfinite(q[2]) && std::isfinite(q[3]) &&
+                   (q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]) > 0.25;
+        };
+
+        const double *src_pos = nullptr;
+        const double *src_vel = nullptr;
+        const double *src_q   = quat_valid(o->veh_q_ECI) ? o->veh_q_ECI : nullptr;
+
+        if (o->bStageSep && eci_valid(o->OUT12 + 3)) {
+            vst.stage_sep = true;
+            src_pos = o->OUT12 + 3;
+            src_vel = o->OUT12 + 6;
+            if (quat_valid(o->OUT12 + 14)) src_q = o->OUT12 + 14;
+            if (eci_valid(o->OUT11 + 3)) {
+                for (int k = 0; k < 3; ++k) vst.sib_pos_eci_m[k] = o->OUT11[3 + k];
+            }
+            if (quat_valid(o->OUT11 + 14)) {
+                for (int k = 0; k < 4; ++k) vst.sib_q_eci[k] = o->OUT11[14 + k];
+            }
+        } else if (o->bLiftoff && eci_valid(o->OUT11 + 3)) {
+            vst.stage_sep = false;
+            src_pos = o->OUT11 + 3;
+            src_vel = o->OUT11 + 6;
+            if (quat_valid(o->OUT11 + 14)) src_q = o->OUT11 + 14;
+        } else if (eci_valid(o->OUT22 + 3)) {
+            vst.stage_sep = false;
+            src_pos = o->OUT22 + 3;
+            src_vel = o->OUT22 + 6;
+        }
+
+        if (src_pos && src_vel) {
+            for (int k = 0; k < 3; ++k) {
+                vst.pos_eci_m[k]   = src_pos[k];
+                vst.vel_eci_mps[k] = src_vel[k];
+            }
+        }
+        if (src_q) {
+            for (int k = 0; k < 4; ++k) vst.q_eci[k] = src_q[k];
+        }
+
         g_map.render(rx, ry, rw, rh,
                      g_scene->width, g_scene->height,
                      t_sim,
                      vlat, vlon, valt,
                      alt_display, vmag,
-                     y, mo, d, h, mi, se);
+                     y, mo, d, h, mi, se,
+                     &vst);
     }
 
     glutSwapBuffers();
@@ -784,7 +843,10 @@ static void print_usage(const char *argv0) {
         "                          fonts and lets the viewport stretch\n"
         "                          native-sized text to the enlarged\n"
         "                          window, so only use --font-scale when\n"
-        "                          you want text LARGER than that.\n",
+        "                          you want text LARGER than that.\n"
+        "  --model-dir PATH        Directory containing the Saturn IB OBJ/MTL\n"
+        "                          exports (asm_sib.obj, asm_upper.obj,\n"
+        "                          asm_bpc_les.obj, saturn_ib_sa205.mtl).\n",
         argv0);
 }
 
@@ -834,6 +896,7 @@ int main(int argc, char **argv) {
     const char *scene_path = "panel/panel.json";
     bool  max_window      = false;
     float user_font_scale = 0.0f;  // 0 = "unspecified; auto from window"
+    std::string model_dir;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--save-state-time") == 0 && i + 1 < argc) {
             g_save_target_sec = std::atof(argv[++i]);
@@ -852,6 +915,8 @@ int main(int argc, char **argv) {
             max_window = true;
         } else if (std::strcmp(argv[i], "--font-scale") == 0 && i + 1 < argc) {
             user_font_scale = (float)std::atof(argv[++i]);
+        } else if (std::strcmp(argv[i], "--model-dir") == 0 && i + 1 < argc) {
+            model_dir = argv[++i];
         } else if (std::strcmp(argv[i], "-h") == 0 || std::strcmp(argv[i], "--help") == 0) {
             print_usage(argv[0]);
             return 0;
@@ -970,6 +1035,18 @@ int main(int argc, char **argv) {
     // "./earth/gshhs_i_*.bin".  Non-fatal: if init fails the map is
     // never rendered (toggle still works, draws nothing).
     g_map.init(".");
+
+    // Saturn IB 3D model for the monochrome vehicle inset.
+    if (model_dir.empty()) {
+        if (const char *env = std::getenv("DSKYMATIC_MODEL_DIR"); env && env[0]) {
+            model_dir = env;
+        } else if (std::filesystem::exists("saturn_ib/asm_upper.obj")) {
+            model_dir = "saturn_ib";
+        } else {
+            model_dir = DSKYMATIC_SATURN_MODEL_DIR;
+        }
+    }
+    g_map.init_vehicle_model(model_dir);
 
     // Resume from a saved-state file, if requested.  The bridge has
     // already been constructed (ROM loaded, erasable patches applied);
