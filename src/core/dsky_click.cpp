@@ -30,6 +30,7 @@
  */
 
 #include "dsky_click.h"
+#include "runtime_paths.h"
 
 #include "flasher.h"
 
@@ -172,9 +173,20 @@ bool init() {
     if (g_inited) return true;
 
     g_pSoundManager = new dso::SoundManager();
+    if (!g_pSoundManager->IsReady()) {
+        delete g_pSoundManager;
+        g_pSoundManager = nullptr;
+        return false;
+    }
 
-    const std::string audio_dir = DSKYMATIC_AUDIO_DIR;
-    const std::string wav_path  = audio_dir + "/one-relay-click.wav";
+    const std::filesystem::path wav_p =
+        dskymatic::find_audio_file("one-relay-click.wav", DSKYMATIC_AUDIO_DIR);
+    const std::string wav_path = wav_p.string();
+    if (wav_path.empty()) {
+        std::fprintf(stderr,
+            "dsky_click: one-relay-click.wav not found — clicks disabled\n");
+        return false;
+    }
 
     for (int i = 0; i < BANK_COUNT; ++i) {
         g_sources[i] = new dso::SoundSource(0, 0, 0);

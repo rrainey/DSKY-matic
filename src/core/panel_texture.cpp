@@ -1,8 +1,20 @@
 #include "panel_texture.h"
 #include "stb_image.h"
 
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
 #include <GL/gl.h>
-#include <GL/glext.h>   // GL_TEXTURE_MAX_ANISOTROPY_EXT, glGenerateMipmap
+#include <GL/glext.h>   // GL_TEXTURE_MAX_ANISOTROPY_EXT, GL_GENERATE_MIPMAP
+#ifndef GL_GENERATE_MIPMAP
+#  define GL_GENERATE_MIPMAP 0x8191
+#endif
 
 #include <cstdio>
 #include <cstdlib>

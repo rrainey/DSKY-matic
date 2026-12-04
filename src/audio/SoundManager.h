@@ -1,5 +1,7 @@
 #pragma once
 
+#include <AL/alc.h>
+
 #include <map>
 #include <string>
 
@@ -16,6 +18,8 @@ class SoundManager {
   SoundManager(void);
   virtual ~SoundManager(void);
 
+  bool IsReady() const { return m_context != nullptr; }
+
   /**
    * Load a sound file.
    * @param strPath pathname to the file to be loaded
@@ -26,6 +30,8 @@ class SoundManager {
   const char *openAlErrorToString(int err);
 
  protected:
+  ALCdevice *m_device = nullptr;
+  ALCcontext *m_context = nullptr;
   SoundMap m_soundMap;
 };
 

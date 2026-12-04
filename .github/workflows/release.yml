@@ -1,0 +1,188 @@
+name: Release dskymatic-studio
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version label for manual test builds (defaults to CMake project version)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Linux x86_64 (Ubuntu 22.04)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake g++ git zip unzip xvfb \
+            freeglut3-dev libopenal-dev libgl-dev libglu1-mesa-dev
+
+      - name: Determine release version
+        id: ver
+        run: |
+          if [[ -n "${{ github.event.inputs.version }}" ]]; then
+            VER="${{ github.event.inputs.version }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VER="${GITHUB_REF#refs/tags/}"
+          else
+            VER="$(sed -n 's/^project(DSKYmatic VERSION \([^ )]*\).*/\1/p' CMakeLists.txt | head -n1)"
+          fi
+          VER="${VER#v}"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and package Linux zip
+        run: |
+          chmod +x scripts/package-linux.sh
+          scripts/package-linux.sh --version "${{ steps.ver.outputs.version }}" --out-dir dist
+
+      - name: Smoke-test unpacked Linux package
+        run: |
+          TMP="$(mktemp -d)"
+          unzip -q "dist/dskymatic-studio-${{ steps.ver.outputs.version }}-linux-x86_64.zip" -d "$TMP"
+          PKG="$TMP/dskymatic-studio-${{ steps.ver.outputs.version }}-linux-x86_64"
+          "$PKG/dskymatic-studio" --version
+          "$PKG/dskymatic-studio" --help
+          rm -rf "$TMP"
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dskymatic-studio-linux-x86_64
+          path: dist/dskymatic-studio-*-linux-x86_64.zip
+
+  build-windows:
+    name: Windows 11 x86_64 (MSYS2 UCRT64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            zip
+            unzip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-freeglut
+            mingw-w64-ucrt-x86_64-openal
+
+      - name: Determine release version
+        id: ver
+        run: |
+          if [[ -n "${{ github.event.inputs.version }}" ]]; then
+            VER="${{ github.event.inputs.version }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VER="${GITHUB_REF#refs/tags/}"
+          else
+            VER="$(sed -n 's/^project(DSKYmatic VERSION \([^ )]*\).*/\1/p' CMakeLists.txt | head -n1)"
+          fi
+          VER="${VER#v}"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure and build dskymatic-studio
+        run: |
+          cmake -S . -B build-win \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-win --target dskymatic-studio
+
+      - name: Stage and bundle Windows DLLs
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          PKG_NAME="dskymatic-studio-${VER}-win64"
+          STAGE_DIR="stage/${PKG_NAME}"
+          rm -rf stage dist
+          cmake --install build-win --prefix "${STAGE_DIR}"
+
+          echo "==> Copying non-system DLLs from /ucrt64/bin"
+          copy_deps() {
+            local target="$1"
+            ldd "$target" | awk '/=> \/ucrt64\/bin\// {print $3}' | while read -r dll; do
+              local base
+              base="$(basename "$dll")"
+              if [[ ! -f "${STAGE_DIR}/${base}" ]]; then
+                cp -L "$dll" "${STAGE_DIR}/${base}"
+                echo "    bundled ${base}"
+                copy_deps "${STAGE_DIR}/${base}"
+              fi
+            done
+          }
+          copy_deps "${STAGE_DIR}/dskymatic-studio.exe"
+
+          strip --strip-unneeded "${STAGE_DIR}/dskymatic-studio.exe" || true
+
+          echo "==> Final DLL dependency check"
+          ldd "${STAGE_DIR}/dskymatic-studio.exe"
+
+          mkdir -p dist
+          (cd stage && zip -q -r "../dist/${PKG_NAME}.zip" "${PKG_NAME}")
+          ls -lh "dist/${PKG_NAME}.zip"
+          sha256sum "dist/${PKG_NAME}.zip"
+
+      - name: Smoke-test unpacked Windows package
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          TMP="$(mktemp -d)"
+          unzip -q "dist/dskymatic-studio-${VER}-win64.zip" -d "$TMP"
+          PKG="$TMP/dskymatic-studio-${VER}-win64"
+          # Run with clean PATH containing only Windows system dirs so missing DLLs fail fast.
+          PATH="/c/Windows/System32:/c/Windows" "$PKG/dskymatic-studio.exe" --version
+          PATH="/c/Windows/System32:/c/Windows" "$PKG/dskymatic-studio.exe" --help
+          rm -rf "$TMP"
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dskymatic-studio-win64
+          path: dist/dskymatic-studio-*-win64.zip
+
+  publish-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-files
+          sha256sum *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-files/*.zip
+            release-files/SHA256SUMS.txt
+          generate_release_notes: true

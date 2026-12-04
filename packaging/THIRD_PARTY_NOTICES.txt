@@ -1,0 +1,121 @@
+DSKY-matic Studio — Third-Party Software & Data Notices
+========================================================
+
+Source code for DSKY-matic Studio (including Apollo-Saturn-IB and the
+embedded Virtual AGC yaAGC core) is available at:
+  https://github.com/rrainey/DSKY-matic
+
+Project licenses included in LICENSES/:
+  - LICENSE.md                 (CC BY-SA 4.0 — hardware & media assets)
+  - SOFTWARE-LICENSE.txt       (GPL-2.0)
+  - APOLLO-SATURN-IB-LICENSE   (GPL-3.0)
+  - LGPL-2.0.txt               (LGPL-2.0 — OpenAL Soft)
+
+------------------------------------------------------------------------
+1. FreeGLUT (freeglut.dll / libglut.so.3)
+   Source: https://freeglut.sourceforge.net/
+   License: MIT/X11
+
+   Copyright (C) 1999-2000 Pawel W. Olszta. All Rights Reserved.
+
+   Permission is hereby granted, free of charge, to any person obtaining a
+   copy of this software and associated documentation files (the "Software"),
+   to deal in the Software without restriction, including without limitation
+   the rights to use, copy, modify, merge, publish, distribute, sublicense,
+   and/or sell copies of the Software.
+
+   The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+   PAWEL W. OLSZTA BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+   WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
+   OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+------------------------------------------------------------------------
+2. OpenAL Soft (OpenAL32.dll / libopenal.so.1)
+   Source: https://github.com/kcat/openal-soft
+   License: GNU Library/Lesser General Public License, Version 2 or later
+   (full text in LICENSES/LGPL-2.0.txt)
+
+   OpenAL Soft is dynamically linked as a shared library so users may
+   replace or relink it with a compatible version. Corresponding upstream
+   source code is available from https://github.com/kcat/openal-soft and
+   the Ubuntu / MSYS2 package archives matching the release build.
+
+------------------------------------------------------------------------
+3. Mesa GLU (libGLU.so.1, Linux package)
+   Source: https://gitlab.freedesktop.org/mesa/glu
+   License: SGI Free Software License B (Version 2.0, Sept. 18, 2008)
+
+   Copyright (C) 1991-2000 Silicon Graphics, Inc. All Rights Reserved.
+
+   Permission is hereby granted, free of charge, to any person obtaining a
+   copy of this software and associated documentation files (the "Software"),
+   to deal in the Software without restriction, including without limitation
+   the rights to use, copy, modify, merge, publish, distribute, sublicense,
+   and/or sell copies of the Software, and to permit persons to whom the
+   Software is furnished to do so, subject to the following conditions:
+
+   The above copyright notice including the dates of first publication and
+   either this permission notice or a reference to
+   http://oss.sgi.com/projects/FreeB/ shall be included in all copies or
+   substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+   SILICON GRAPHICS, INC. BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+   WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
+   OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+------------------------------------------------------------------------
+4. libsndio / libbsd / libmd (Linux package, if bundled for OpenAL)
+   Sources: https://www.sndio.org/
+            https://libbsd.freedesktop.org/
+            https://www.hadrons.org/software/libmd/
+   Licenses: ISC / BSD-3-Clause / Public Domain
+
+   libsndio: Copyright (c) 2003-2020 Alexandre Ratchov, 2010 Jacob Meuser (ISC)
+   libbsd / libmd: BSD-3-Clause / ISC / Public Domain (various authors)
+
+   Permission to use, copy, modify, and distribute this software for any
+   purpose with or without fee is hereby granted, provided that the above
+   copyright notice and this permission notice appear in all copies.
+
+   THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+   WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+   MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+   ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+   WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+   ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+   OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+------------------------------------------------------------------------
+5. MinGW-w64 winpthreads & GCC Runtime (Windows package)
+   Source: https://www.mingw-w64.org/ / https://gcc.gnu.org/
+   License: MIT / BSD (winpthreads); GPL-3.0 with GCC Runtime Library
+   Exception 3.1 (libgcc / libstdc++).
+
+   Copyright (c) 2011-2016 mingw-w64 project.
+
+------------------------------------------------------------------------
+6. Virtual AGC (yaAGC)
+   Source: https://github.com/virtualagc/virtualagc
+   License: GNU General Public License, Version 2 or later
+   Colossus 249 AGC flight software (Colossus249.bin): Public Domain (NASA/MIT).
+
+------------------------------------------------------------------------
+7. stb_image
+   Source: https://github.com/nothings/stb
+   License: Public Domain / MIT dual-licensed.
+
+------------------------------------------------------------------------
+8. GSHHG Shoreline / Lake Dataset (data/earth/gshhs_i_*.bin)
+   Source: https://www.soest.hawaii.edu/pwessel/gshhg/
+   License: Public Domain (Paul Wessel and Walter H. F. Smith, 1996).

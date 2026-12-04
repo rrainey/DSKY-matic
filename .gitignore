@@ -56,4 +56,5 @@ Module.symvers
 Mkfile.old
 dkms.conf
 build/
+dist/
 third_party/

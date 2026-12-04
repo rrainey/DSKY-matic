@@ -20,9 +20,24 @@
 #include <agc_engine.h>
 
 #include "map_view.h"
+#include "runtime_paths.h"
 #include "tmx_as205_config.h"
 
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
+#include <GL/gl.h>
+#include <GL/glext.h>
 #include <GL/glut.h>
+#ifndef GL_MULTISAMPLE
+#  define GL_MULTISAMPLE 0x809D
+#endif
 
 #include <chrono>
 #include <cmath>
@@ -838,7 +853,7 @@ static void print_usage(const char *argv0) {
         "  --max-window            Scale the window up to the largest size\n"
         "                          that fits on the primary screen while\n"
         "                          preserving the scene's aspect ratio.\n"
-        "                          Default is the scene's native dimensions.\n"
+        "                          (Enabled by default.)\n"
         "  --font-scale N          Extra multiplier for DebugWindow /\n"
         "                          StatusWindow (downlink) text, in world\n"
         "                          units.  Default 1.0.  --max-window\n"
@@ -853,13 +868,12 @@ static void print_usage(const char *argv0) {
         argv0);
 }
 
-// Pick an initial window size.  Default: the scene's native dimensions
-// (returns scale=1.0).  --max-window: uniformly scale to the largest size
-// that fits the primary screen without clipping, preserving aspect
-// ratio.  Reserves a conservative margin for window-manager chrome
-// (title bar, borders, taskbar/dock) that GLUT doesn't expose a
-// portable way to query.  Returns the applied scale factor so callers
-// can match other UI scaling (font size).
+// Pick an initial window size.  --max-window (default): uniformly scale
+// to the largest size that fits the primary screen without clipping,
+// preserving aspect ratio.  Reserves a conservative margin for
+// window-manager chrome (title bar, borders, taskbar/dock) that GLUT
+// doesn't expose a portable way to query.  Returns the applied scale
+// factor so callers can match other UI scaling (font size).
 static double pick_window_size(bool max_window, int scene_w, int scene_h,
                                int &out_w, int &out_h)
 {
@@ -896,8 +910,9 @@ static double pick_window_size(bool max_window, int scene_w, int scene_h,
 }
 
 int main(int argc, char **argv) {
-    const char *scene_path = "panel/panel.json";
-    bool  max_window      = false;
+    std::string scene_path = "panel/panel.json";
+    bool  scene_path_explicit = false;
+    bool  max_window      = true;
     float user_font_scale = 0.0f;  // 0 = "unspecified; auto from window"
     std::string model_dir;
     for (int i = 1; i < argc; ++i) {
@@ -906,7 +921,7 @@ int main(int argc, char **argv) {
         } else if (std::strcmp(argv[i], "--resume") == 0) {
             // Optional filename: if the next arg exists and doesn't look
             // like another flag, consume it; otherwise default to
-            // "saved-state" in the CWD.
+            // "saved-state" in the data directory.
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 g_save_resume_file = argv[++i];
             } else {
@@ -920,15 +935,47 @@ int main(int argc, char **argv) {
             user_font_scale = (float)std::atof(argv[++i]);
         } else if (std::strcmp(argv[i], "--model-dir") == 0 && i + 1 < argc) {
             model_dir = argv[++i];
+        } else if (std::strcmp(argv[i], "--version") == 0 || std::strcmp(argv[i], "-V") == 0) {
+            std::printf("dskymatic-studio %s\n", DSKYMATIC_VERSION);
+            return 0;
         } else if (std::strcmp(argv[i], "-h") == 0 || std::strcmp(argv[i], "--help") == 0) {
             print_usage(argv[0]);
             return 0;
         } else if (argv[i][0] != '-') {
             scene_path = argv[i];
+            scene_path_explicit = true;
         } else {
             std::fprintf(stderr, "unrecognized arg: %s\n", argv[i]);
             print_usage(argv[0]);
             return 2;
+        }
+    }
+
+    // Relocatable runtime data discovery: if CWD is not already the data/
+    // directory (no Colossus249.bin here), locate <exe_dir>/data (release zip)
+    // or ./data (repo root) and switch CWD there so yaAGC, PAD loads, earth
+    // maps, panel scenes, and default --resume all resolve automatically.
+    {
+        std::error_code ec;
+        const std::filesystem::path orig_cwd = std::filesystem::current_path(ec);
+        const std::filesystem::path data_dir = dskymatic::find_runtime_data_dir();
+        if (!data_dir.empty() && !std::filesystem::equivalent(orig_cwd, data_dir, ec)) {
+            auto pin_existing = [&](std::string &p) {
+                if (p.empty()) return;
+                std::filesystem::path fp(p);
+                if (fp.is_relative() && std::filesystem::exists(orig_cwd / fp, ec)) {
+                    p = (orig_cwd / fp).lexically_normal().string();
+                }
+            };
+            if (scene_path_explicit) pin_existing(scene_path);
+            pin_existing(g_save_resume_file);
+            pin_existing(model_dir);
+
+            std::filesystem::current_path(data_dir, ec);
+            if (!ec) {
+                std::fprintf(stderr, "runtime: using data directory %s\n",
+                             data_dir.string().c_str());
+            }
         }
     }
 

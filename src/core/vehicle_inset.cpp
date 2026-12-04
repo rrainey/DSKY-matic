@@ -2,10 +2,24 @@
 
 #include "stb_image.h"
 
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include <GL/glu.h>
-#include <GL/glx.h>
+#ifndef _WIN32
+#  include <GL/glx.h>
+#endif
+#ifndef GL_GENERATE_MIPMAP
+#  define GL_GENERATE_MIPMAP 0x8191
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -180,7 +194,16 @@ static float rgb_to_luma(float r, float g, float b) {
     return 0.2126f * r + 0.7152f * g + 0.0722f * b;
 }
 
-// --- GL VBO extension pointers (core GL 1.5, resolved via GLX) ----------
+// --- GL VBO extension pointers (core GL 1.5, resolved via GLX/WGL) ------
+
+static void *resolve_gl_proc(const char *name) {
+#ifdef _WIN32
+    return reinterpret_cast<void *>(wglGetProcAddress(name));
+#else
+    return reinterpret_cast<void *>(
+        glXGetProcAddressARB(reinterpret_cast<const GLubyte *>(name)));
+#endif
+}
 
 struct VboProcs {
     PFNGLGENBUFFERSPROC    gen_buffers    = nullptr;
@@ -193,14 +216,10 @@ struct VboProcs {
     }
 
     void resolve() {
-        gen_buffers    = reinterpret_cast<PFNGLGENBUFFERSPROC>(
-            glXGetProcAddressARB(reinterpret_cast<const GLubyte *>("glGenBuffers")));
-        bind_buffer    = reinterpret_cast<PFNGLBINDBUFFERPROC>(
-            glXGetProcAddressARB(reinterpret_cast<const GLubyte *>("glBindBuffer")));
-        buffer_data    = reinterpret_cast<PFNGLBUFFERDATAPROC>(
-            glXGetProcAddressARB(reinterpret_cast<const GLubyte *>("glBufferData")));
-        delete_buffers = reinterpret_cast<PFNGLDELETEBUFFERSPROC>(
-            glXGetProcAddressARB(reinterpret_cast<const GLubyte *>("glDeleteBuffers")));
+        gen_buffers    = reinterpret_cast<PFNGLGENBUFFERSPROC>(resolve_gl_proc("glGenBuffers"));
+        bind_buffer    = reinterpret_cast<PFNGLBINDBUFFERPROC>(resolve_gl_proc("glBindBuffer"));
+        buffer_data    = reinterpret_cast<PFNGLBUFFERDATAPROC>(resolve_gl_proc("glBufferData"));
+        delete_buffers = reinterpret_cast<PFNGLDELETEBUFFERSPROC>(resolve_gl_proc("glDeleteBuffers"));
     }
 };
 
