@@ -562,6 +562,9 @@ static void display() {
         if (src_q) {
             for (int k = 0; k < 4; ++k) vst.q_eci[k] = src_q[k];
         }
+        if (eci_valid(o->OUT22 + 3)) {
+            for (int k = 0; k < 3; ++k) vst.pad_pos_eci_m[k] = o->OUT22[3 + k];
+        }
 
         g_map.render(rx, ry, rw, rh,
                      g_scene->width, g_scene->height,

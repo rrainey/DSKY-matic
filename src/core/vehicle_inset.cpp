@@ -22,9 +22,10 @@ namespace dskymatic {
 
 namespace {
 
-constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
-constexpr double kEarthR_m = 6378136.3;
-constexpr double kJD_J2000 = 2451545.0;
+constexpr double kDegToRad       = 3.14159265358979323846 / 180.0;
+constexpr double kEarthR_m       = 6378136.3;
+constexpr double kWgs84A2OverB2  = 1.0067394967422764;  // a^2 / b^2 for WGS-84 geodetic normal
+constexpr double kJD_J2000       = 2451545.0;
 
 // Saturn IB SA-205 structural body frame stations (meters, from sa205.json
 // and saturn_ib_stack.c):
@@ -36,9 +37,25 @@ constexpr double kJD_J2000 = 2451545.0;
 // (42.2377 m); its geometric center is X = 36.1912 m.
 constexpr double kSivbCenterObjX  = 36.1912;
 constexpr double kSibGimbalObjX   = 2.5400;                  // STA 100.0 in
+constexpr double kLiftoffCgObjX   = kSibGimbalObjX + 15.8332;      // wet liftoff CG (582491 kg)
+constexpr double kSibHoldDownObjX = 1.3716;                  // S-IB outrigger base at hold-down pads
 constexpr double kSibCgObjX       = kSibGimbalObjX + 7.0989952;   // post-sep CG
 constexpr double kSivbRefObjX     = kSibGimbalObjX + 25.0483878;  // S-IVB gimbal ref
 constexpr double kBpcBaseObjX     = 56.172;                  // BPC aft station
+
+// LC-34 launch pedestal model (Autodesk ATF OBJ in cm, +Z up):
+//   - Scale 0.01 converts cm -> meters (1:1 replica scale matching Saturn IB)
+//   - Origin normalized to hold-down ring XY center (10.759, 4.166 cm) and
+//     pedestal base (z_min = 0) so all 8 hold-down pads are concentric with S-IB
+//   - Rotated 44.07 deg counterclockwise about +Z (local vertical) from ENU
+//     so all 8 hold-down pads align dead-center beneath the 8 S-IB fin
+//     hold-down arms (Position I at 100 deg true) with deflector at NE/SW
+//   - Static on pad; exits camera view well before MET 20 s
+constexpr float  kPedestalScale          = 0.01f;
+constexpr float  kPedestalCenterX_raw    = 10.759f;
+constexpr float  kPedestalCenterY_raw    = 4.166f;
+constexpr double kPedestalYawCCW_deg     = 44.07;
+constexpr double kPedestalMaxMet_sec     = 20.0;
 
 // LES jettison time post-liftoff (matches saturn_ib_stack.c LES_Jettison: T1_sec >= 163.11)
 constexpr double kLesJettisonMet_sec = 163.11;
@@ -356,7 +373,10 @@ static inline int resolve_obj_index(int idx, int count) {
 
 static bool load_obj_assembly(const std::string &obj_path,
                               const VboProcs &vbo,
-                              MeshAssembly &out) {
+                              MeshAssembly &out,
+                              float scale = 1.0f,
+                              bool center_xy_base_z = false,
+                              double *out_height_m = nullptr) {
     std::FILE *fp = std::fopen(obj_path.c_str(), "rb");
     if (!fp) {
         std::fprintf(stderr, "vehicle_inset: cannot open OBJ %s\n", obj_path.c_str());
@@ -524,8 +544,36 @@ static bool load_obj_assembly(const std::string &obj_path,
     out.batches.clear();
     out.total_tris = 0;
 
+    float shift_x = 0.0f, shift_y = 0.0f, shift_z = 0.0f;
+    if ((center_xy_base_z || out_height_m != nullptr) && pos.size() >= 3) {
+        float min_x = pos[0], max_x = pos[0];
+        float min_y = pos[1], max_y = pos[1];
+        float min_z = pos[2], max_z = pos[2];
+        for (size_t i = 0; i + 2 < pos.size(); i += 3) {
+            min_x = std::min(min_x, pos[i]);     max_x = std::max(max_x, pos[i]);
+            min_y = std::min(min_y, pos[i + 1]); max_y = std::max(max_y, pos[i + 1]);
+            min_z = std::min(min_z, pos[i + 2]); max_z = std::max(max_z, pos[i + 2]);
+        }
+        if (center_xy_base_z) {
+            shift_x = -kPedestalCenterX_raw;
+            shift_y = -kPedestalCenterY_raw;
+            shift_z = -min_z;
+        }
+        if (out_height_m != nullptr) {
+            *out_height_m = static_cast<double>(max_z - min_z) * static_cast<double>(scale);
+        }
+    }
+
+    const bool apply_xform = center_xy_base_z || (scale != 1.0f);
     for (size_t i = 0; i < batch_verts.size(); ++i) {
         if (batch_verts[i].empty()) continue;
+        if (apply_xform) {
+            for (auto &vx : batch_verts[i]) {
+                vx.px = (vx.px + shift_x) * scale;
+                vx.py = (vx.py + shift_y) * scale;
+                vx.pz = (vx.pz + shift_z) * scale;
+            }
+        }
         MeshBatch b;
         b.material     = batch_names[i];
         b.vertex_count = static_cast<GLsizei>(batch_verts[i].size());
@@ -558,9 +606,12 @@ struct VehicleInset::Impl {
     bool                                          ready = false;
     VboProcs                                      vbo;
     std::unordered_map<std::string, MonoMaterial> materials;
+    std::unordered_map<std::string, MonoMaterial> pedestal_materials;
     MeshAssembly                                  sib;
     MeshAssembly                                  upper;
     MeshAssembly                                  bpc_les;
+    MeshAssembly                                  pedestal;
+    double                                        pedestal_height_m = 0.0;
 
     ~Impl() {
         // Note: GL context may already be torn down at process exit; only
@@ -568,7 +619,8 @@ struct VehicleInset::Impl {
         // GL calls during static destruction.
     }
 
-    void draw_assembly(const MeshAssembly &asm_mesh) const {
+    void draw_assembly(const MeshAssembly &asm_mesh,
+                       const std::unordered_map<std::string, MonoMaterial> &mats) const {
         if (!asm_mesh.valid()) return;
         const bool use_vbo = vbo.available();
 
@@ -576,8 +628,8 @@ struct VehicleInset::Impl {
             if (b.vertex_count <= 0) continue;
 
             MonoMaterial mat{};
-            auto it = materials.find(b.material);
-            if (it != materials.end()) mat = it->second;
+            auto it = mats.find(b.material);
+            if (it != mats.end()) mat = it->second;
 
             const GLfloat amb[4]  = {mat.ka, mat.ka, mat.ka, 1.0f};
             const GLfloat diff[4] = {mat.kd, mat.kd, mat.kd, 1.0f};
@@ -633,7 +685,8 @@ bool VehicleInset::loaded() const {
     return m_impl && m_impl->ready;
 }
 
-bool VehicleInset::init(const std::string &model_dir) {
+bool VehicleInset::init(const std::string &model_dir,
+                        const std::string &pedestal_dir) {
     if (model_dir.empty()) return false;
     std::filesystem::path dir(model_dir);
     if (!std::filesystem::exists(dir)) {
@@ -654,18 +707,45 @@ bool VehicleInset::init(const std::string &model_dir) {
     bool ok_les   = load_obj_assembly((dir / "asm_bpc_les.obj").string(),
                                       m_impl->vbo, m_impl->bpc_les);
 
+    // Optional static LC-34 launch pedestal (scaled cm -> m, origin at base center).
+    std::filesystem::path ped_dir;
+    if (!pedestal_dir.empty()) {
+        ped_dir = pedestal_dir;
+    } else if (std::filesystem::exists(dir.parent_path() / "lc_34" / "LC-34-pedestal.obj")) {
+        ped_dir = dir.parent_path() / "lc_34";
+    } else if (std::filesystem::exists("lc_34/LC-34-pedestal.obj")) {
+        ped_dir = "lc_34";
+    }
+#ifdef DSKYMATIC_LC34_MODEL_DIR
+    else if (std::filesystem::exists(std::filesystem::path(DSKYMATIC_LC34_MODEL_DIR) / "LC-34-pedestal.obj")) {
+        ped_dir = DSKYMATIC_LC34_MODEL_DIR;
+    }
+#endif
+    bool ok_ped = false;
+    if (!ped_dir.empty() && std::filesystem::exists(ped_dir / "LC-34-pedestal.obj")) {
+        load_mtl_file((ped_dir / "LC-34-pedestal.mtl").string(),
+                      ped_dir.string(), m_impl->pedestal_materials);
+        ok_ped = load_obj_assembly((ped_dir / "LC-34-pedestal.obj").string(),
+                                   m_impl->vbo, m_impl->pedestal,
+                                   kPedestalScale, /*center_xy_base_z=*/true,
+                                   &m_impl->pedestal_height_m);
+    }
+
     m_impl->ready = ok_upper;
     std::fprintf(stderr,
-        "vehicle_inset: loaded from %s (vbo=%d, mats=%zu, tris: sib=%zu upper=%zu les=%zu)\n",
+        "vehicle_inset: loaded from %s (vbo=%d, mats=%zu, tris: sib=%zu upper=%zu les=%zu ped=%zu h=%.2fm)\n",
         model_dir.c_str(),
         m_impl->vbo.available() ? 1 : 0,
         m_impl->materials.size(),
         m_impl->sib.total_tris,
         m_impl->upper.total_tris,
-        m_impl->bpc_les.total_tris);
+        m_impl->bpc_les.total_tris,
+        m_impl->pedestal.total_tris,
+        m_impl->pedestal_height_m);
 
     if (!ok_sib) std::fprintf(stderr, "vehicle_inset: warning: asm_sib.obj failed to load\n");
     if (!ok_les) std::fprintf(stderr, "vehicle_inset: warning: asm_bpc_les.obj failed to load\n");
+    if (!ok_ped) std::fprintf(stderr, "vehicle_inset: warning: LC-34-pedestal.obj not loaded\n");
     return m_impl->ready;
 }
 
@@ -812,7 +892,7 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
     // 4a. Upper stage (S-IVB + IU + SLA + CSM): always centered on S-IVB.
     glPushMatrix();
     glMultMatrixd(M_upper);
-    m_impl->draw_assembly(m_impl->upper);
+    m_impl->draw_assembly(m_impl->upper, m_impl->materials);
     glPopMatrix();
 
     // 4b. S-IB stage + interstage: mated pre-staging; real 6-DoF separation
@@ -821,7 +901,7 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
         if (!st.stage_sep) {
             glPushMatrix();
             glMultMatrixd(M_upper);
-            m_impl->draw_assembly(m_impl->sib);
+            m_impl->draw_assembly(m_impl->sib, m_impl->materials);
             glPopMatrix();
         } else {
             V3 sib_r_eci{st.sib_pos_eci_m[0], st.sib_pos_eci_m[1], st.sib_pos_eci_m[2]};
@@ -839,7 +919,7 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
                 make_gl_matrix(R_sib, t_sib, M_sib);
                 glPushMatrix();
                 glMultMatrixd(M_sib);
-                m_impl->draw_assembly(m_impl->sib);
+                m_impl->draw_assembly(m_impl->sib, m_impl->materials);
                 glPopMatrix();
             }
         }
@@ -852,7 +932,7 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
         if (!st.liftoff || met < kLesJettisonMet_sec) {
             glPushMatrix();
             glMultMatrixd(M_upper);
-            m_impl->draw_assembly(m_impl->bpc_les);
+            m_impl->draw_assembly(m_impl->bpc_les, m_impl->materials);
             glPopMatrix();
         } else {
             const double dt = met - kLesJettisonMet_sec;
@@ -868,9 +948,56 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
                 glTranslated(kBpcBaseObjX, 0.0, 0.0);
                 glRotated(pitch, 0.0, 1.0, 0.0);
                 glTranslated(-kBpcBaseObjX, 0.0, 0.0);
-                m_impl->draw_assembly(m_impl->bpc_les);
+                m_impl->draw_assembly(m_impl->bpc_les, m_impl->materials);
                 glPopMatrix();
             }
+        }
+    }
+
+    // 4d. Static LC-34 launch pedestal: Earth-fixed at the pad, oriented with
+    //     +Z along local geodetic up and rotated 50 deg CCW.  Cleared from the
+    //     camera view well before MET 20 s, so omitted thereafter.
+    if (m_impl->pedestal.valid() && (!st.liftoff || met_sec <= kPedestalMaxMet_sec)) {
+        V3 r_pad_eci{st.pad_pos_eci_m[0], st.pad_pos_eci_m[1], st.pad_pos_eci_m[2]};
+        if (length(r_pad_eci) < 1e5 && !st.liftoff) {
+            r_pad_eci = r_eci;
+        }
+        if (length(r_pad_eci) > 1e5) {
+            // Geodetic local ENU frame at the rotating pad ECI position.
+            const V3 pad_up = normalize({
+                r_pad_eci.x,
+                r_pad_eci.y,
+                r_pad_eci.z * kWgs84A2OverB2
+            });
+            V3 pad_east = cross({0.0, 0.0, 1.0}, r_pad_eci);
+            if (length(pad_east) < 1e-3) pad_east = {0.0, 1.0, 0.0};
+            pad_east = normalize(pad_east);
+            const V3 pad_north = cross(pad_up, pad_east);
+
+            // Rotate pedestal 50 deg counterclockwise about +Z (pad_up).
+            const double cy = std::cos(kPedestalYawCCW_deg * kDegToRad);
+            const double sy = std::sin(kPedestalYawCCW_deg * kDegToRad);
+            const Mat3 R_ped{
+                pad_east * cy + pad_north * sy,
+                pad_east * (-sy) + pad_north * cy,
+                pad_up
+            };
+
+            // Place pedestal base directly beneath the S-IB hold-down plane on
+            // the pad; post-liftoff, r_pad_eci - r_eci tracks Earth-fixed pad
+            // recession relative to the ascending vehicle CG.
+            const V3 p_cg_render     = R_upper.mul({kLiftoffCgObjX - kSivbCenterObjX, 0.0, 0.0});
+            const V3 p_pad_cg_render = p_cg_render + (r_pad_eci - r_eci);
+            const double cg_to_base  = (kLiftoffCgObjX - kSibHoldDownObjX)
+                                     + m_impl->pedestal_height_m;
+            const V3 t_ped           = p_pad_cg_render - pad_up * cg_to_base;
+
+            double M_ped[16];
+            make_gl_matrix(R_ped, t_ped, M_ped);
+            glPushMatrix();
+            glMultMatrixd(M_ped);
+            m_impl->draw_assembly(m_impl->pedestal, m_impl->pedestal_materials);
+            glPopMatrix();
         }
     }
 

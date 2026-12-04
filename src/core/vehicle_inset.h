@@ -53,6 +53,10 @@ struct VehicleInsetState {
     double sib_pos_eci_m[3]   = {0.0, 0.0, 0.0};
     double sib_q_eci[4]       = {1.0, 0.0, 0.0, 0.0};  // ECI->Body, scalar-first
 
+    // Earth-fixed LC-34 pad reference position in ECI (from OUT22, rotating
+    // with Earth; represents liftoff CG position on the pad).
+    double pad_pos_eci_m[3]   = {0.0, 0.0, 0.0};
+
     // Current UTC date/time for sun ephemeris
     int    year   = 1968;
     int    month  = 10;
@@ -71,10 +75,13 @@ public:
     VehicleInset &operator=(const VehicleInset &) = delete;
 
     /** Load asm_sib.obj, asm_upper.obj, asm_bpc_les.obj, and
-     *  saturn_ib_sa205.mtl (+ grayscale textures) from model_dir.
+     *  saturn_ib_sa205.mtl (+ grayscale textures) from model_dir, and
+     *  optionally the static LC-34 launch pedestal (LC-34-pedestal.obj /
+     *  LC-34-pedestal.mtl) from pedestal_dir (auto-discovered if empty).
      *  Must be called with an active OpenGL context.
      *  Returns true if at least the upper stage loaded successfully. */
-    bool init(const std::string &model_dir);
+    bool init(const std::string &model_dir,
+              const std::string &pedestal_dir = std::string());
 
     bool loaded() const;
 

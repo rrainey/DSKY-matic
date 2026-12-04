@@ -9,6 +9,7 @@
 *.ko
 *.obj
 !data/saturn_ib/*.obj
+!data/lc_34/*.obj
 *.elf
 
 # Linker output
