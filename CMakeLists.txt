@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(DSKYmatic VERSION 1.0.1 LANGUAGES C CXX)
 
+set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -10,7 +11,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 if(WIN32)
-    add_compile_definitions(_USE_MATH_DEFINES WIN32_LEAN_AND_MEAN NOMINMAX)
+    add_compile_definitions(WIN32 _USE_MATH_DEFINES WIN32_LEAN_AND_MEAN NOMINMAX)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -91,6 +92,9 @@ else()
     set(DSKYMATIC_GLUT_TARGET GLUT::GLUT)
 endif()
 target_link_libraries(dskymatic_core PUBLIC OpenGL::GL OpenGL::GLU ${DSKYMATIC_GLUT_TARGET})
+if(WIN32)
+    target_link_libraries(dskymatic_core PUBLIC ws2_32)
+endif()
 
 # ---------------------------------------------------------------------------
 # dskymatic_hardware: DSKY-matic hardware driver abstraction.
