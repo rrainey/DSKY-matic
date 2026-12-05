@@ -540,7 +540,8 @@ static void draw_stroke_text(float x, float y, float cell_h, const char *s,
 // =====================================================================
 
 struct MapView::Impl {
-    bool loaded = false;
+    bool loaded        = false;
+    bool views_swapped = false;
 
     TriBuf  land;
     TriBuf  lakes;
@@ -548,6 +549,150 @@ struct MapView::Impl {
 
     std::vector<Sample> samples;
     VehicleInset        vehicle_inset;
+
+    void render_earth_scene(int rx, int ry, int rw, int rh,
+                            double vehicle_lat_deg,
+                            double vehicle_lon_deg,
+                            double vehicle_alt_m,
+                            double display_velocity_mps,
+                            int year, int month, int day,
+                            int hour, int minute, double sec,
+                            bool draw_border) const
+    {
+        if (rw <= 2 || rh <= 2) return;
+        glViewport(rx, ry, rw, rh);
+
+        // Restrict clear and all 3D drawing to this sub-viewport so inset
+        // rendering never bleeds over the surrounding overview canvas.
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(rx, ry, rw, rh);
+        glClear(GL_DEPTH_BUFFER_BIT);
+
+        // Clear the sub-rect to background (via a filled quad, since we
+        // don't own the whole frame and glClear ignores viewport).
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        glDisable(GL_TEXTURE_2D);
+        glDisable(GL_LIGHTING);
+        glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(-1, 1, -1, 1, -1, 1);
+        glMatrixMode(GL_MODELVIEW);  glLoadIdentity();
+        glColor3f(kBgR, kBgG, kBgB);
+        glBegin(GL_QUADS);
+          glVertex2f(-1, -1); glVertex2f(1, -1); glVertex2f(1, 1); glVertex2f(-1, 1);
+        glEnd();
+
+        // Camera setup.  All positions in the ECEF/geographic frame — same
+        // frame as the GSHHG land data — so land rendered at its catalog
+        // lat/lon ends up where it should regardless of GMST.
+        V3 veh_u = geo_to_unit_space(vehicle_lat_deg, vehicle_lon_deg, vehicle_alt_m);
+        double h_c_m = 0.0, eta_deg = 0.0;
+        double beta_deg = 0.5 * kCamFOVdeg - kCamLimbMarginDeg;
+        double slant_km = slant_dist_for_velocity_mps(display_velocity_mps);
+        solve_camera_altitude(vehicle_alt_m,
+                              slant_km * 1000.0,
+                              beta_deg,
+                              h_c_m, eta_deg);
+        double cam_lat = vehicle_lat_deg - eta_deg;
+        double cam_r   = 1.0 + h_c_m / kEarthR_m;
+        V3 cam_u = latlon_to_unit(cam_lat, vehicle_lon_deg);
+        V3 cam_pos = cam_u * cam_r;
+
+        // Look at the vehicle.  Camera up = world +Z (rotation axis).
+        V3 look_at = veh_u;
+        V3 up      = {0, 0, 1};
+        V3 fwd = normalize(look_at - cam_pos);
+        if (std::abs(dot(fwd, up)) > 0.99) up = {1, 0, 0};
+
+        // Projection: perspective with narrow FOV.
+        glMatrixMode(GL_PROJECTION); glLoadIdentity();
+        double aspect = (double)rw / (double)std::max(1, rh);
+        gluPerspective(kCamFOVdeg, aspect, 0.01, 100.0);
+        glMatrixMode(GL_MODELVIEW);  glLoadIdentity();
+        gluLookAt(cam_pos.x, cam_pos.y, cam_pos.z,
+                  look_at.x, look_at.y, look_at.z,
+                  up.x,      up.y,      up.z);
+
+        // Sun direction in ECEF (so land shading tracks the real terminator).
+        V3 sun = sun_eci_unit(year, month, day, hour, minute, sec);
+
+        glEnable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+
+        // 1. Dark sphere backdrop so the trajectory depth-clips behind Earth.
+        glColor3f(kBgR, kBgG, kBgB);
+        GLUquadric *q = gluNewQuadric();
+        gluSphere(q, 0.999, 64, 48);
+        gluDeleteQuadric(q);
+
+        // 2. Land triangles
+        draw_triangles_shaded(land,  sun, kLandR, kLandG, kLandB);
+        // 3. Lakes over land (space-colored holes)
+        draw_triangles_shaded(lakes, sun, kBgR,   kBgG,   kBgB);
+        // 4. Coastline accent
+        draw_coastlines_shaded(coast, sun);
+
+        // 5. Trajectory polylines (vehicle = bright thick; S-IB spent = dim thinner)
+        const float traj_scale = std::min(1.0f, std::max(0.6f, (float)rw / 500.0f));
+        if (!samples.empty()) {
+            glLineWidth(3.0f * traj_scale);
+            glColor3f(0.90f, 0.90f, 0.90f);
+            glBegin(GL_LINE_STRIP);
+            for (const auto &s : samples) {
+                if (s.is_sib_spent) continue;
+                V3 u = geo_to_unit_space(s.lat_deg, s.lon_deg, s.alt_m);
+                glVertex3f((float)u.x, (float)u.y, (float)u.z);
+            }
+            glEnd();
+
+            glLineWidth(1.5f * traj_scale);
+            glColor3f(0.72f, 0.72f, 0.72f);
+            glBegin(GL_LINE_STRIP);
+            for (const auto &s : samples) {
+                if (!s.is_sib_spent) continue;
+                V3 u = geo_to_unit_space(s.lat_deg, s.lon_deg, s.alt_m);
+                glVertex3f((float)u.x, (float)u.y, (float)u.z);
+            }
+            glEnd();
+            glLineWidth(1.0f);
+        }
+
+        // 6. Vehicle marker (double dot: outer ring + inner dot)
+        V3 veh_render = veh_u;
+        glPointSize(10.0f * traj_scale);
+        glEnable(GL_POINT_SMOOTH);
+        glColor3f(1.0f, 1.0f, 1.0f);
+        glBegin(GL_POINTS);
+        glVertex3f((float)veh_render.x, (float)veh_render.y, (float)veh_render.z);
+        glEnd();
+        glPointSize(4.0f * traj_scale);
+        glColor3f(0.1f, 0.1f, 0.1f);
+        glBegin(GL_POINTS);
+        glVertex3f((float)veh_render.x, (float)veh_render.y, (float)veh_render.z);
+        glEnd();
+        glDisable(GL_POINT_SMOOTH);
+
+        // 7. Atmospheric halo
+        draw_atmospheric_halo(cam_pos, sun);
+
+        // Optional crisp 1 px hairline border when rendered as the lower-right inset
+        if (draw_border) {
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_BLEND);
+            glMatrixMode(GL_PROJECTION); glLoadIdentity();
+            glOrtho(0.0, rw, 0.0, rh, -1.0, 1.0);
+            glMatrixMode(GL_MODELVIEW);  glLoadIdentity();
+            glLineWidth(1.0f);
+            glColor3f(0.38f, 0.38f, 0.38f);
+            glBegin(GL_LINE_LOOP);
+              glVertex2f(0.5f, 0.5f);
+              glVertex2f(rw - 0.5f, 0.5f);
+              glVertex2f(rw - 0.5f, rh - 0.5f);
+              glVertex2f(0.5f, rh - 0.5f);
+            glEnd();
+        }
+
+        glDisable(GL_SCISSOR_TEST);
+    }
 };
 
 MapView::MapView() : m_impl(std::make_unique<Impl>()) {}
@@ -555,6 +700,18 @@ MapView::~MapView() = default;
 
 bool MapView::init_vehicle_model(const std::string &model_dir) {
     return m_impl->vehicle_inset.init(model_dir);
+}
+
+void MapView::set_views_swapped(bool swapped) {
+    m_impl->views_swapped = swapped;
+}
+
+void MapView::toggle_views_swapped() {
+    m_impl->views_swapped = !m_impl->views_swapped;
+}
+
+bool MapView::views_swapped() const {
+    return m_impl->views_swapped;
 }
 
 bool MapView::init(const std::string &data_dir) {
@@ -600,137 +757,24 @@ void MapView::render(float x_scene, float y_scene, float w_scene, float h_scene,
     const int px_h = (int)((h_scene / (float)scene_h) * saved.viewport[3]);
     const int vp_x = saved.viewport[0] + px_x;
     const int vp_y = saved.viewport[1] + px_y;
-    glViewport(vp_x, vp_y, px_w, px_h);
 
-    // Defensive depth clear restricted to the sub-viewport so we don't
-    // depend on whatever depth state the enclosing scene left behind
-    // (the panel renderer runs with depth test off, so values are
-    // whatever glClear last set, typically 1.0 — but a future scene
-    // that writes depth could otherwise wreck our depth test).
-    glEnable(GL_SCISSOR_TEST);
-    glScissor(vp_x, vp_y, px_w, px_h);
-    glClear(GL_DEPTH_BUFFER_BIT);
-    glDisable(GL_SCISSOR_TEST);
+    const bool have_vehicle = (vehicle_state != nullptr && m_impl->vehicle_inset.loaded());
+    const bool swapped      = m_impl->views_swapped && have_vehicle;
 
-    // Clear the sub-rect to background (via a filled quad, since we
-    // don't own the whole frame and glClear ignores viewport).
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
-    glDisable(GL_TEXTURE_2D);
-    glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(-1, 1, -1, 1, -1, 1);
-    glMatrixMode(GL_MODELVIEW);  glLoadIdentity();
-    glColor3f(kBgR, kBgG, kBgB);
-    glBegin(GL_QUADS);
-      glVertex2f(-1, -1); glVertex2f(1, -1); glVertex2f(1, 1); glVertex2f(-1, 1);
-    glEnd();
-
-    // Camera setup.  All positions in the ECEF/geographic frame — same
-    // frame as the GSHHG land data — so land rendered at its catalog
-    // lat/lon ends up where it should regardless of GMST.
-    //
-    // Camera altitude and south-offset are solved per-frame so the
-    // Earth's north limb always projects β = (FOV/2 − margin) above
-    // the vehicle on screen.  This keeps the framing consistent as
-    // the vehicle climbs: the horizon stays visible at a fixed spot
-    // in the upper portion of the view.
-    V3 veh_u = geo_to_unit_space(vehicle_lat_deg, vehicle_lon_deg, vehicle_alt_m);
-    double h_c_m = 0.0, eta_deg = 0.0;
-    double beta_deg = 0.5 * kCamFOVdeg - kCamLimbMarginDeg;
-    double slant_km = slant_dist_for_velocity_mps(display_velocity_mps);
-    solve_camera_altitude(vehicle_alt_m,
-                          slant_km * 1000.0,
-                          beta_deg,
-                          h_c_m, eta_deg);
-    double cam_lat = vehicle_lat_deg - eta_deg;
-    double cam_r   = 1.0 + h_c_m / kEarthR_m;
-    V3 cam_u = latlon_to_unit(cam_lat, vehicle_lon_deg);
-    V3 cam_pos = cam_u * cam_r;
-
-    // Look at the vehicle.  Camera up = world +Z (rotation axis).
-    V3 look_at = veh_u;
-    V3 up      = {0, 0, 1};
-    // If vehicle is nearly directly overhead of the camera (cam_lat → 90°),
-    // use ECI +X as fallback up to avoid gimbal lock.
-    V3 fwd = normalize(look_at - cam_pos);
-    if (std::abs(dot(fwd, up)) > 0.99) up = {1, 0, 0};
-
-    // Projection: perspective with narrow FOV.
-    glMatrixMode(GL_PROJECTION); glLoadIdentity();
-    double aspect = (double)px_w / (double)std::max(1, px_h);
-    gluPerspective(kCamFOVdeg, aspect, 0.01, 100.0);
-    glMatrixMode(GL_MODELVIEW);  glLoadIdentity();
-    gluLookAt(cam_pos.x, cam_pos.y, cam_pos.z,
-              look_at.x, look_at.y, look_at.z,
-              up.x,      up.y,      up.z);
-
-    // Sun direction in ECEF (so land shading tracks the real terminator).
-    V3 sun = sun_eci_unit(year, month, day, hour, minute, sec);
-
-    glEnable(GL_DEPTH_TEST);
-    glDisable(GL_CULL_FACE);   // we don't have a reliable winding guarantee
-
-    // 1. Dark sphere backdrop so the trajectory depth-clips behind Earth.
-    glColor3f(kBgR, kBgG, kBgB);
-    GLUquadric *q = gluNewQuadric();
-    gluSphere(q, 0.999, 64, 48);
-    gluDeleteQuadric(q);
-
-    // 2. Land triangles
-    draw_triangles_shaded(m_impl->land,  sun, kLandR, kLandG, kLandB);
-    // 3. Lakes over land (space-colored holes)
-    draw_triangles_shaded(m_impl->lakes, sun, kBgR,   kBgG,   kBgB);
-    // 4. Coastline accent
-    draw_coastlines_shaded(m_impl->coast, sun);
-
-    // 5. Trajectory polylines (vehicle = bright thick; S-IB spent = dim thinner)
-    if (!m_impl->samples.empty()) {
-        glLineWidth(3.0f);
-        glColor3f(0.90f, 0.90f, 0.90f);
-        glBegin(GL_LINE_STRIP);
-        for (const auto &s : m_impl->samples) {
-            if (s.is_sib_spent) continue;
-            V3 u = geo_to_unit_space(s.lat_deg, s.lon_deg, s.alt_m);
-            glVertex3f((float)u.x, (float)u.y, (float)u.z);
-        }
-        glEnd();
-
-        glLineWidth(1.5f);
-        glColor3f(0.72f, 0.72f, 0.72f);
-        glBegin(GL_LINE_STRIP);
-        for (const auto &s : m_impl->samples) {
-            if (!s.is_sib_spent) continue;
-            V3 u = geo_to_unit_space(s.lat_deg, s.lon_deg, s.alt_m);
-            glVertex3f((float)u.x, (float)u.y, (float)u.z);
-        }
-        glEnd();
+    // 1. Render main overview canvas (Earth map by default; 3D vehicle when swapped via 'V').
+    if (swapped) {
+        m_impl->vehicle_inset.render(vp_x, vp_y, px_w, px_h, *vehicle_state, /*draw_border=*/false);
+    } else {
+        m_impl->render_earth_scene(vp_x, vp_y, px_w, px_h,
+                                   vehicle_lat_deg, vehicle_lon_deg, vehicle_alt_m,
+                                   display_velocity_mps,
+                                   year, month, day, hour, minute, sec,
+                                   /*draw_border=*/false);
     }
 
-    // 6. Vehicle marker (double dot: outer ring + inner dot)
-    V3 veh_render = veh_u;  // already in render space
-    // Outer ring
-    glPointSize(10.0f);
-    glEnable(GL_POINT_SMOOTH);
-    glColor3f(1.0f, 1.0f, 1.0f);
-    glBegin(GL_POINTS);
-    glVertex3f((float)veh_render.x, (float)veh_render.y, (float)veh_render.z);
-    glEnd();
-    glPointSize(4.0f);
-    glColor3f(0.1f, 0.1f, 0.1f);
-    glBegin(GL_POINTS);
-    glVertex3f((float)veh_render.x, (float)veh_render.y, (float)veh_render.z);
-    glEnd();
-    glDisable(GL_POINT_SMOOTH);
-
-    // 7. Atmospheric halo (3D sphere just outside Earth, per-vertex
-    // alpha brightest at the silhouette, modulated by local day-
-    // factor so the limb glow fades through the terminator and
-    // disappears on the night side).  Drawn in world coords so it
-    // automatically aligns with the Earth's actual on-screen
-    // silhouette regardless of where the camera is looking.
-    draw_atmospheric_halo(cam_pos, sun);
-
-    // 8. 2D overlays (MET, altitude, velocity, timeline).  Use the
-    //    same ortho that draw_rim_glow restored on exit of its push.
+    // 2. 2D overlays (MET, altitude, velocity, timeline) — always in their fixed
+    //    positions over the main overview canvas regardless of swap state.
+    glViewport(vp_x, vp_y, px_w, px_h);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glMatrixMode(GL_PROJECTION); glLoadIdentity();
@@ -854,9 +898,9 @@ void MapView::render(float x_scene, float y_scene, float w_scene, float h_scene,
         }
     }
 
-    // 9. Lower-right monochrome Saturn IB vehicle inset, occupying roughly
-    //    1/6 of the overview window area, sitting just above the timeline.
-    if (vehicle_state && m_impl->vehicle_inset.loaded()) {
+    // 3. Lower-right 1/6 inset just above the timeline: 3D vehicle by default,
+    //    or Earth map when swapped via 'V'.
+    if (have_vehicle) {
         const float inset_margin = 10.0f;
         const float inset_bottom = tl_y + 18.0f;  // clears timeline ticks (tl_y + 8)
         float inset_side = std::sqrt(static_cast<float>(px_w) *
@@ -868,7 +912,16 @@ void MapView::render(float x_scene, float y_scene, float w_scene, float h_scene,
         const int inset_h = inset_w;
         const int inset_x = vp_x + px_w - static_cast<int>(inset_margin) - inset_w;
         const int inset_y = vp_y + static_cast<int>(std::round(inset_bottom));
-        m_impl->vehicle_inset.render(inset_x, inset_y, inset_w, inset_h, *vehicle_state);
+        if (swapped) {
+            m_impl->render_earth_scene(inset_x, inset_y, inset_w, inset_h,
+                                       vehicle_lat_deg, vehicle_lon_deg, vehicle_alt_m,
+                                       display_velocity_mps,
+                                       year, month, day, hour, minute, sec,
+                                       /*draw_border=*/true);
+        } else {
+            m_impl->vehicle_inset.render(inset_x, inset_y, inset_w, inset_h,
+                                         *vehicle_state, /*draw_border=*/true);
+        }
     }
 
     restore_gl(saved);

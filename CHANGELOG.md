@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-05
+
+### Added
+- Physics-based GLSL 1.20 volumetric raymarching S-IB plume, venting, and retrorocket renderer (`SibPlume` in `src/core/sib_plume.{h,cpp}`):
+  - Full-color rendering of the 3D Saturn IB view with altitude-dependent daytime sky backdrop and warm dynamic flame bounce lighting.
+  - Compressible gasdynamics model of the 8 Rocketdyne H-1 engines (distinct outward-canted outboard plumes + coalesced 2x-length central inboard plume at low altitude, transitioning through an underexpanded barrel shock and Mach disk into an expanding high-altitude vacuum bell, IECO 4-engine transition, and post-MECO sunlit outgassing haze).
+  - Supersonic H-1 exhaust advection driven by physical plant exhaust velocity $v_e = T/\dot{m}$ (`2,439–2,832 m/s` from `saturn_ib_stack.c`) with taut standing-shock envelopes, axially stretched streaks, and vehicle-slipstream smoke wake.
+  - Four S-IB interstage retrorocket jets aligned directly to the physical `paint_steel` nozzle exits on `asm_sib.obj` (`X = 28.8036 m`, `R = 3.5624 m`, `9.5°` cant) with expanding sunlit Al₂O₃ particulate clouds.
+- Case-insensitive `'v'`/`'V'` key command in `dskymatic-studio` to swap the Earth map view and 3D vehicle view while keeping MET, Altitude, Velocity, and Timeline in their fixed positions (all keyboard commands are now case-insensitive).
+
 ## [1.0.2] - 2026-12-05
 
 ### Fixed

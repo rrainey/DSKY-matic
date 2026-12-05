@@ -49,6 +49,13 @@ public:
      *  called or if loading fails (the inset is simply omitted). */
     bool init_vehicle_model(const std::string &model_dir);
 
+    /** Swap the Earth map view and the 3D vehicle view between the full
+     *  overview canvas and the lower-right inset (preserving MET, altitude,
+     *  velocity, and timeline overlays in their fixed positions). */
+    void set_views_swapped(bool swapped);
+    void toggle_views_swapped();
+    bool views_swapped() const;
+
     /** Push one trajectory sample.  sim_elapsed_sec is monotonic.
      *  Position is in Earth-fixed (ECEF) geographic coordinates — same
      *  frame as the GSHHG land / coastline data, so samples project to

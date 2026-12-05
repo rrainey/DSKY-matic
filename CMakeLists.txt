@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(DSKYmatic VERSION 1.0.2 LANGUAGES C CXX)
+project(DSKYmatic VERSION 1.0.3 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -64,6 +64,7 @@ add_library(dskymatic_core STATIC
     src/core/dsky_dispatch.cpp
     src/core/flasher.cpp
     src/core/map_view.cpp
+    src/core/sib_plume.cpp
     src/core/vehicle_inset.cpp
 )
 target_compile_definitions(dskymatic_core PUBLIC

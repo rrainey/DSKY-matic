@@ -43,6 +43,18 @@ struct VehicleInsetState {
     double liftoff_offset_sec = 300.0;   // T_L_prime_sec
     bool   liftoff            = false;
     bool   stage_sep          = false;
+    bool   ieco               = false;
+    bool   oeco               = false;
+    bool   sivb_ign           = false;
+
+    // Active stage atmospheric / flight scalars (for physics-based plumes)
+    double altitude_m         = 0.0;
+    double airspeed_mps       = 0.0;
+
+    // Seconds elapsed since rising edges (<0 before the event)
+    double ieco_dt_sec        = -1.0;
+    double oeco_dt_sec        = -1.0;
+    double sep_dt_sec         = -1.0;
 
     // Active stage state in ECI (mated stack pre-sep; S-IVB+CSM post-sep)
     double pos_eci_m[3]       = {0.0, 0.0, 0.0};
@@ -85,11 +97,13 @@ public:
 
     bool loaded() const;
 
-    /** Render the monochrome 3D vehicle inset into the specified pixel
-     *  viewport rectangle (vp_x, vp_y, vp_w, vp_h).  Saves and restores
+    /** Render the 3D vehicle view into the specified pixel viewport
+     *  rectangle (vp_x, vp_y, vp_w, vp_h).  Set draw_border=false when
+     *  rendering as the full overview main view.  Saves and restores
      *  all GL state it modifies. */
     void render(int vp_x, int vp_y, int vp_w, int vp_h,
-                const VehicleInsetState &state) const;
+                const VehicleInsetState &state,
+                bool draw_border = true) const;
 
 private:
     struct Impl;

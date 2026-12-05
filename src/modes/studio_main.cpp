@@ -522,13 +522,36 @@ static void display() {
 
         double t_sim = sim::GetSimClock()->GetElapsedTime();
 
-        // Populate ECI pose / staging state for the monochrome Saturn IB inset.
+        // Populate ECI pose / staging / propulsion state for the Saturn IB inset.
+        static double s_ieco_t = -1.0;
+        static double s_oeco_t = -1.0;
+        static double s_sep_t  = -1.0;
+        const double t_lo = g_lv->GetModelInputs()
+                                ? g_lv->GetModelInputs()->T_L_prime_sec
+                                : 300.0;
+        if (o->bIECO && s_ieco_t < 0.0) {
+            s_ieco_t = (t_sim - t_lo > 143.0) ? (t_lo + 140.80) : t_sim;
+        }
+        if (o->bOECO && s_oeco_t < 0.0) {
+            s_oeco_t = (t_sim - t_lo > 146.0) ? (t_lo + 143.80) : t_sim;
+        }
+        if (o->bStageSep && s_sep_t < 0.0) {
+            s_sep_t  = (t_sim - t_lo > 148.0) ? (t_lo + 145.15) : t_sim;
+        }
+
         dskymatic::VehicleInsetState vst;
         vst.sim_elapsed_sec    = t_sim;
-        vst.liftoff_offset_sec = g_lv->GetModelInputs()
-                                     ? g_lv->GetModelInputs()->T_L_prime_sec
-                                     : 300.0;
+        vst.liftoff_offset_sec = t_lo;
         vst.liftoff            = (o->bLiftoff != 0);
+        vst.ieco               = (o->bIECO != 0);
+        vst.oeco               = (o->bOECO != 0);
+        vst.sivb_ign           = (o->bS_IVB_EngineStart != 0);
+        vst.altitude_m         = valt;
+        vst.airspeed_mps       = (o->bStageSep ? o->OUT12[13] : o->OUT11[13]);
+        if (!std::isfinite(vst.airspeed_mps) || !o->bLiftoff) vst.airspeed_mps = 0.0;
+        vst.ieco_dt_sec        = (s_ieco_t >= 0.0) ? std::max(0.0, t_sim - s_ieco_t) : -1.0;
+        vst.oeco_dt_sec        = (s_oeco_t >= 0.0) ? std::max(0.0, t_sim - s_oeco_t) : -1.0;
+        vst.sep_dt_sec         = (s_sep_t  >= 0.0) ? std::max(0.0, t_sim - s_sep_t)  : -1.0;
         vst.year = y; vst.month = mo; vst.day = d;
         vst.hour = h; vst.minute = mi; vst.second = se;
 
@@ -825,11 +848,17 @@ static void mouse(int button, int state, int mx, int my) {
 }
 
 static void key(unsigned char c, int, int) {
-    if (c == 27 || c == 'q') std::exit(0);
-    if (c == 's') { panel::g_render_spheres_only = !panel::g_render_spheres_only; }
-    if (c == 'v') {
+    if (c == 27 || c == 'q' || c == 'Q') std::exit(0);
+    if (c == 's' || c == 'S') { panel::g_render_spheres_only = !panel::g_render_spheres_only; }
+    if (c == 'd' || c == 'D') {
         g_show_map = !g_show_map;
         std::fprintf(stderr, "map-view: %s\n", g_show_map ? "on" : "off");
+    }
+    if (c == 'v' || c == 'V') {
+        g_map.toggle_views_swapped();
+        std::fprintf(stderr, "map-view: main=%s inset=%s\n",
+                     g_map.views_swapped() ? "vehicle" : "earth",
+                     g_map.views_swapped() ? "earth"   : "vehicle");
     }
 }
 

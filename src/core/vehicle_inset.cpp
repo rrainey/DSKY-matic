@@ -1,4 +1,5 @@
 #include "vehicle_inset.h"
+#include "sib_plume.h"
 
 #include "stb_image.h"
 
@@ -223,17 +224,19 @@ struct VboProcs {
     }
 };
 
-// --- Monochrome material + texture loader -------------------------------
+// --- Full-color / monochrome material + texture loader -------------------
+// Full-color mode enabled while developing physics-based propulsion plumes.
+constexpr bool kFullColorInset = true;
 
-struct MonoMaterial {
-    float  ka        = 0.7f;
-    float  kd        = 0.7f;
-    float  ks        = 0.05f;
+struct MaterialRGB {
+    float  ka[3]     = {0.7f, 0.7f, 0.7f};
+    float  kd[3]     = {0.7f, 0.7f, 0.7f};
+    float  ks[3]     = {0.05f, 0.05f, 0.05f};
     float  shininess = 32.0f;
     GLuint tex_id    = 0;
 };
 
-static GLuint load_monochrome_texture(const std::string &path) {
+static GLuint load_model_texture(const std::string &path) {
     int w = 0, h = 0, chan = 0;
     stbi_set_flip_vertically_on_load(1);
     unsigned char *pixels = stbi_load(path.c_str(), &w, &h, &chan, 4);
@@ -243,16 +246,18 @@ static GLuint load_monochrome_texture(const std::string &path) {
         return 0;
     }
 
-    // Convert RGBA pixels in-place to monochrome Rec. 709 luminance.
-    const size_t npix = static_cast<size_t>(w) * static_cast<size_t>(h);
-    for (size_t i = 0; i < npix; ++i) {
-        unsigned char *p = pixels + i * 4;
-        float y = 0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2];
-        unsigned char g = static_cast<unsigned char>(
-            std::max(0.0f, std::min(255.0f, std::round(y))));
-        p[0] = g;
-        p[1] = g;
-        p[2] = g;
+    if (!kFullColorInset) {
+        // Convert RGBA pixels in-place to monochrome Rec. 709 luminance.
+        const size_t npix = static_cast<size_t>(w) * static_cast<size_t>(h);
+        for (size_t i = 0; i < npix; ++i) {
+            unsigned char *p = pixels + i * 4;
+            float y = 0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2];
+            unsigned char g = static_cast<unsigned char>(
+                std::max(0.0f, std::min(255.0f, std::round(y))));
+            p[0] = g;
+            p[1] = g;
+            p[2] = g;
+        }
     }
 
     GLuint tex = 0;
@@ -280,7 +285,7 @@ static GLuint load_monochrome_texture(const std::string &path) {
 
 static bool load_mtl_file(const std::string &mtl_path,
                           const std::string &base_dir,
-                          std::unordered_map<std::string, MonoMaterial> &mats) {
+                          std::unordered_map<std::string, MaterialRGB> &mats) {
     std::FILE *fp = std::fopen(mtl_path.c_str(), "rb");
     if (!fp) {
         std::fprintf(stderr, "vehicle_inset: cannot open MTL %s\n", mtl_path.c_str());
@@ -288,6 +293,14 @@ static bool load_mtl_file(const std::string &mtl_path,
     }
     char line[1024];
     std::string cur;
+    auto assign_rgb = [](float dst[3], float r, float g, float b) {
+        if (kFullColorInset) {
+            dst[0] = r; dst[1] = g; dst[2] = b;
+        } else {
+            float l = rgb_to_luma(r, g, b);
+            dst[0] = l; dst[1] = l; dst[2] = l;
+        }
+    };
     while (std::fgets(line, sizeof line, fp)) {
         char *p = line;
         while (*p == ' ' || *p == '\t') ++p;
@@ -308,16 +321,16 @@ static bool load_mtl_file(const std::string &mtl_path,
 
         if (std::strcmp(key, "newmtl") == 0) {
             cur = p;
-            mats[cur] = MonoMaterial{};
+            mats[cur] = MaterialRGB{};
         } else if (!cur.empty()) {
             auto &m = mats[cur];
             float r = 0.0f, g = 0.0f, b = 0.0f;
             if (std::strcmp(key, "Ka") == 0 && std::sscanf(p, "%f %f %f", &r, &g, &b) == 3) {
-                m.ka = rgb_to_luma(r, g, b);
+                assign_rgb(m.ka, r, g, b);
             } else if (std::strcmp(key, "Kd") == 0 && std::sscanf(p, "%f %f %f", &r, &g, &b) == 3) {
-                m.kd = rgb_to_luma(r, g, b);
+                assign_rgb(m.kd, r, g, b);
             } else if (std::strcmp(key, "Ks") == 0 && std::sscanf(p, "%f %f %f", &r, &g, &b) == 3) {
-                m.ks = rgb_to_luma(r, g, b);
+                assign_rgb(m.ks, r, g, b);
             } else if (std::strcmp(key, "Ns") == 0) {
                 float ns = 32.0f;
                 if (std::sscanf(p, "%f", &ns) == 1) {
@@ -325,7 +338,7 @@ static bool load_mtl_file(const std::string &mtl_path,
                 }
             } else if (std::strcmp(key, "map_Kd") == 0 && len > 0) {
                 std::filesystem::path tp = std::filesystem::path(base_dir) / p;
-                m.tex_id = load_monochrome_texture(tp.string());
+                m.tex_id = load_model_texture(tp.string());
             }
         }
     }
@@ -622,15 +635,16 @@ static bool load_obj_assembly(const std::string &obj_path,
 // =========================================================================
 
 struct VehicleInset::Impl {
-    bool                                          ready = false;
-    VboProcs                                      vbo;
-    std::unordered_map<std::string, MonoMaterial> materials;
-    std::unordered_map<std::string, MonoMaterial> pedestal_materials;
-    MeshAssembly                                  sib;
-    MeshAssembly                                  upper;
-    MeshAssembly                                  bpc_les;
-    MeshAssembly                                  pedestal;
-    double                                        pedestal_height_m = 0.0;
+    bool                                         ready = false;
+    VboProcs                                     vbo;
+    std::unordered_map<std::string, MaterialRGB> materials;
+    std::unordered_map<std::string, MaterialRGB> pedestal_materials;
+    MeshAssembly                                 sib;
+    MeshAssembly                                 upper;
+    MeshAssembly                                 bpc_les;
+    MeshAssembly                                 pedestal;
+    double                                       pedestal_height_m = 0.0;
+    SibPlume                                     sib_plume;
 
     ~Impl() {
         // Note: GL context may already be torn down at process exit; only
@@ -639,20 +653,20 @@ struct VehicleInset::Impl {
     }
 
     void draw_assembly(const MeshAssembly &asm_mesh,
-                       const std::unordered_map<std::string, MonoMaterial> &mats) const {
+                       const std::unordered_map<std::string, MaterialRGB> &mats) const {
         if (!asm_mesh.valid()) return;
         const bool use_vbo = vbo.available();
 
         for (const auto &b : asm_mesh.batches) {
             if (b.vertex_count <= 0) continue;
 
-            MonoMaterial mat{};
+            MaterialRGB mat{};
             auto it = mats.find(b.material);
             if (it != mats.end()) mat = it->second;
 
-            const GLfloat amb[4]  = {mat.ka, mat.ka, mat.ka, 1.0f};
-            const GLfloat diff[4] = {mat.kd, mat.kd, mat.kd, 1.0f};
-            const GLfloat spec[4] = {mat.ks, mat.ks, mat.ks, 1.0f};
+            const GLfloat amb[4]  = {mat.ka[0], mat.ka[1], mat.ka[2], 1.0f};
+            const GLfloat diff[4] = {mat.kd[0], mat.kd[1], mat.kd[2], 1.0f};
+            const GLfloat spec[4] = {mat.ks[0], mat.ks[1], mat.ks[2], 1.0f};
             glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT,   amb);
             glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE,   diff);
             glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR,  spec);
@@ -750,6 +764,8 @@ bool VehicleInset::init(const std::string &model_dir,
                                    &m_impl->pedestal_height_m);
     }
 
+    m_impl->sib_plume.init();
+
     m_impl->ready = ok_upper;
     std::fprintf(stderr,
         "vehicle_inset: loaded from %s (vbo=%d, mats=%zu, tris: sib=%zu upper=%zu les=%zu ped=%zu h=%.2fm)\n",
@@ -769,7 +785,8 @@ bool VehicleInset::init(const std::string &model_dir,
 }
 
 void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
-                          const VehicleInsetState &st) const {
+                          const VehicleInsetState &st,
+                          bool draw_border) const {
     if (!m_impl || !m_impl->ready || vp_w <= 2 || vp_h <= 2) return;
 
     // Save complete GL state so the enclosing MapView and panel renderer are untouched.
@@ -786,22 +803,8 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
     glScissor(vp_x, vp_y, vp_w, vp_h);
     glClear(GL_DEPTH_BUFFER_BIT);
 
-    // 1. Dark space backdrop inside the inset so the monochrome vehicle reads
-    //    cleanly against the Earth globe behind it.
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_LIGHTING);
-    glDisable(GL_TEXTURE_2D);
-    glDisable(GL_BLEND);
-    glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(-1, 1, -1, 1, -1, 1);
-    glMatrixMode(GL_MODELVIEW);  glLoadIdentity();
-    glColor3f(0.02f, 0.02f, 0.02f);
-    glBegin(GL_QUADS);
-      glVertex2f(-1, -1); glVertex2f(1, -1); glVertex2f(1, 1); glVertex2f(-1, 1);
-    glEnd();
-
-    // 2. Construct the instantaneous LVLH frame at the active vehicle ECI state.
-    //    All 3D rendering uses S-IVB center = (0,0,0) in ECI orientation so
-    //    float32 OpenGL coordinates stay small (~meters, zero precision jitter).
+    // 1. Construct instantaneous LVLH frame and sun vector first so the
+    //    sky backdrop reflects atmospheric density & daytime elevation.
     V3 r_eci{st.pos_eci_m[0], st.pos_eci_m[1], st.pos_eci_m[2]};
     V3 v_eci{st.vel_eci_mps[0], st.vel_eci_mps[1], st.vel_eci_mps[2]};
 
@@ -821,6 +824,43 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
         h_vec = cross(up_hat, east);
     }
     V3 h_hat = normalize(h_vec);
+
+    V3 sun_eci = sun_true_eci_unit(st.year, st.month, st.day,
+                                   st.hour, st.minute, st.second);
+
+    // Check Earth shadow occlusion (eclipse) in ECI.
+    float sun_vis = 1.0f;
+    double sun_proj = dot(r_eci, sun_eci);
+    if (sun_proj < 0.0) {
+        V3 perp_v = r_eci - sun_eci * sun_proj;
+        double perp = length(perp_v);
+        constexpr double kPenumbra_m = 30000.0;
+        if (perp <= kEarthR_m - kPenumbra_m) {
+            sun_vis = 0.0f;
+        } else if (perp < kEarthR_m + kPenumbra_m) {
+            sun_vis = static_cast<float>(
+                (perp - (kEarthR_m - kPenumbra_m)) / (2.0 * kPenumbra_m));
+        }
+    }
+
+    // 2. Sky / space backdrop inside the inset (altitude-dependent deep
+    //    tracking-camera navy fading smoothly to black space above ~25 km).
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_BLEND);
+    glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(-1, 1, -1, 1, -1, 1);
+    glMatrixMode(GL_MODELVIEW);  glLoadIdentity();
+    float sky_rgb[3] = {0.02f, 0.02f, 0.02f};
+    if (kFullColorInset) {
+        SibPlume::compute_sky_color(st.altitude_m,
+                                    static_cast<float>(dot(up_hat, sun_eci)),
+                                    sky_rgb);
+    }
+    glColor3f(sky_rgb[0], sky_rgb[1], sky_rgb[2]);
+    glBegin(GL_QUADS);
+      glVertex2f(-1, -1); glVertex2f(1, -1); glVertex2f(1, 1); glVertex2f(-1, 1);
+    glEnd();
 
     // Co-altitude camera on the -h_hat side (starboard / broadside to flight
     // plane) looking toward the S-IVB center at (0,0,0), with screen-up =
@@ -848,25 +888,8 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
               0.0,       0.0,       0.0,
               up_hat.x,  up_hat.y,  up_hat.z);
 
-    // 3. Monochrome ambient + datetime-accurate directional Sun lighting.
-    V3 sun_eci = sun_true_eci_unit(st.year, st.month, st.day,
-                                   st.hour, st.minute, st.second);
-
-    // Check Earth shadow occlusion (eclipse) in ECI.
-    float sun_vis = 1.0f;
-    double sun_proj = dot(r_eci, sun_eci);
-    if (sun_proj < 0.0) {
-        V3 perp_v = r_eci - sun_eci * sun_proj;
-        double perp = length(perp_v);
-        constexpr double kPenumbra_m = 30000.0;
-        if (perp <= kEarthR_m - kPenumbra_m) {
-            sun_vis = 0.0f;
-        } else if (perp < kEarthR_m + kPenumbra_m) {
-            sun_vis = static_cast<float>(
-                (perp - (kEarthR_m - kPenumbra_m)) / (2.0 * kPenumbra_m));
-        }
-    }
-
+    // 3. Ambient + datetime-accurate directional Sun lighting (+ dynamic
+    //    warm engine-plume bounce light GL_LIGHT1 on aft skirt/fins/interstage).
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
     glDisable(GL_CULL_FACE);  // thin skirts & nozzle interiors should stay visible
@@ -897,16 +920,91 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
     glLightfv(GL_LIGHT0, GL_DIFFUSE,  light_diff);
     glLightfv(GL_LIGHT0, GL_SPECULAR, light_spec);
 
+    // Precompute active upper-stage and S-IB transforms so both GL_LIGHT1
+    // plume bounce lighting and the post-opaque volumetric raymarcher share
+    // the exact S-IB body frame.
+    const Mat3 R_upper = body_to_eci_from_q(st.q_eci);
+    const V3   sivb_center_shift = R_upper.mul({-kSivbCenterObjX, 0.0, 0.0});
+    double M_upper[16];
+    make_gl_matrix(R_upper, sivb_center_shift, M_upper);
+
+    bool sib_visible = false;
+    Mat3 R_sib_active = R_upper;
+    V3   t_sib_active = sivb_center_shift;
+    double M_sib_active[16];
+    std::memcpy(M_sib_active, M_upper, sizeof M_upper);
+
+    if (m_impl->sib.valid()) {
+        if (!st.stage_sep) {
+            sib_visible = true;
+        } else {
+            V3 sib_r_eci{st.sib_pos_eci_m[0], st.sib_pos_eci_m[1], st.sib_pos_eci_m[2]};
+            V3 dXe_eci = sib_r_eci - r_eci;
+            if (length(sib_r_eci) > 1e5 && length(dXe_eci) < 600.0) {
+                sib_visible  = true;
+                R_sib_active = body_to_eci_from_q(st.sib_q_eci);
+                V3 p_sivb_ref = R_upper.mul({kSivbRefObjX - kSivbCenterObjX, 0.0, 0.0});
+                V3 p_sib_cg   = p_sivb_ref + dXe_eci;
+                t_sib_active  = p_sib_cg - R_sib_active.mul({kSibCgObjX, 0.0, 0.0});
+                make_gl_matrix(R_sib_active, t_sib_active, M_sib_active);
+            }
+        }
+    }
+
+    // Prepare S-IB plume state (transforming camera & sun into S-IB body coords)
+    SibPlumeState plume_st;
+    plume_st.met_sec      = met_sec;
+    plume_st.altitude_m   = st.altitude_m;
+    plume_st.airspeed_mps = st.airspeed_mps;
+    plume_st.liftoff      = st.liftoff;
+    plume_st.ieco         = st.ieco;
+    plume_st.oeco         = st.oeco;
+    plume_st.stage_sep    = st.stage_sep;
+    plume_st.ieco_dt_sec  = st.ieco_dt_sec;
+    plume_st.oeco_dt_sec  = st.oeco_dt_sec;
+    plume_st.sep_dt_sec   = st.sep_dt_sec;
+    plume_st.sun_vis      = sun_vis;
+
+    V3 cam_rel = cam_pos - t_sib_active;
+    plume_st.cam_pos_body[0] = dot(R_sib_active.col0, cam_rel);
+    plume_st.cam_pos_body[1] = dot(R_sib_active.col1, cam_rel);
+    plume_st.cam_pos_body[2] = dot(R_sib_active.col2, cam_rel);
+    plume_st.sun_dir_body[0] = dot(R_sib_active.col0, sun_eci);
+    plume_st.sun_dir_body[1] = dot(R_sib_active.col1, sun_eci);
+    plume_st.sun_dir_body[2] = dot(R_sib_active.col2, sun_eci);
+
+    // Dynamic warm engine/retrorocket bounce light (GL_LIGHT1) on rocket hull
+    if (sib_visible) {
+        PlumeBounceLight bl = SibPlume::compute_bounce_light(plume_st);
+        if (bl.active) {
+            V3 lp_world = t_sib_active + R_sib_active.mul({bl.pos_body[0], bl.pos_body[1], bl.pos_body[2]});
+            const GLfloat l1_pos[4]  = {
+                static_cast<GLfloat>(lp_world.x),
+                static_cast<GLfloat>(lp_world.y),
+                static_cast<GLfloat>(lp_world.z),
+                1.0f  // local point light
+            };
+            const GLfloat l1_amb[4]  = {0.0f, 0.0f, 0.0f, 1.0f};
+            const GLfloat l1_diff[4] = {bl.color[0], bl.color[1], bl.color[2], 1.0f};
+            const GLfloat l1_spec[4] = {bl.color[0] * 0.45f, bl.color[1] * 0.45f, bl.color[2] * 0.45f, 1.0f};
+            glEnable(GL_LIGHT1);
+            glLightfv(GL_LIGHT1, GL_POSITION, l1_pos);
+            glLightfv(GL_LIGHT1, GL_AMBIENT,  l1_amb);
+            glLightfv(GL_LIGHT1, GL_DIFFUSE,  l1_diff);
+            glLightfv(GL_LIGHT1, GL_SPECULAR, l1_spec);
+            glLightf (GL_LIGHT1, GL_CONSTANT_ATTENUATION,  0.35f);
+            glLightf (GL_LIGHT1, GL_LINEAR_ATTENUATION,    0.04f);
+            glLightf (GL_LIGHT1, GL_QUADRATIC_ATTENUATION, 0.008f);
+        } else {
+            glDisable(GL_LIGHT1);
+        }
+    } else {
+        glDisable(GL_LIGHT1);
+    }
+
     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
     glEnableClientState(GL_VERTEX_ARRAY);
     glEnableClientState(GL_NORMAL_ARRAY);
-
-    // 4. Vehicle transforms & rendering (camera centered on S-IVB at (0,0,0)).
-    const Mat3 R_upper = body_to_eci_from_q(st.q_eci);
-    const V3   sivb_center_shift = R_upper.mul({-kSivbCenterObjX, 0.0, 0.0});
-
-    double M_upper[16];
-    make_gl_matrix(R_upper, sivb_center_shift, M_upper);
 
     // 4a. Upper stage (S-IVB + IU + SLA + CSM): always centered on S-IVB.
     glPushMatrix();
@@ -916,32 +1014,11 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
 
     // 4b. S-IB stage + interstage: mated pre-staging; real 6-DoF separation
     //     post-staging using OUT11 relative to OUT12.
-    if (m_impl->sib.valid()) {
-        if (!st.stage_sep) {
-            glPushMatrix();
-            glMultMatrixd(M_upper);
-            m_impl->draw_assembly(m_impl->sib, m_impl->materials);
-            glPopMatrix();
-        } else {
-            V3 sib_r_eci{st.sib_pos_eci_m[0], st.sib_pos_eci_m[1], st.sib_pos_eci_m[2]};
-            V3 dXe_eci = sib_r_eci - r_eci;
-            if (length(sib_r_eci) > 1e5 && length(dXe_eci) < 600.0) {
-                const Mat3 R_sib = body_to_eci_from_q(st.sib_q_eci);
-                // S-IVB reference point (gimbal station) in render frame:
-                V3 p_sivb_ref = R_upper.mul({kSivbRefObjX - kSivbCenterObjX, 0.0, 0.0});
-                // S-IB CG in render frame:
-                V3 p_sib_cg   = p_sivb_ref + dXe_eci;
-                // Transform S-IB OBJ origin so OBJ point (kSibCgObjX,0,0) lands on p_sib_cg:
-                V3 t_sib      = p_sib_cg - R_sib.mul({kSibCgObjX, 0.0, 0.0});
-
-                double M_sib[16];
-                make_gl_matrix(R_sib, t_sib, M_sib);
-                glPushMatrix();
-                glMultMatrixd(M_sib);
-                m_impl->draw_assembly(m_impl->sib, m_impl->materials);
-                glPopMatrix();
-            }
-        }
+    if (sib_visible) {
+        glPushMatrix();
+        glMultMatrixd(M_sib_active);
+        m_impl->draw_assembly(m_impl->sib, m_impl->materials);
+        glPopMatrix();
     }
 
     // 4c. BPC + LES assembly: attached until LES_Jettison (MET >= 163.11 s),
@@ -1020,22 +1097,35 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
         }
     }
 
-    // 5. Crisp 1 px monochrome border around the inset.
-    glDisable(GL_LIGHTING);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_TEXTURE_2D);
-    glDisable(GL_BLEND);
-    glMatrixMode(GL_PROJECTION); glLoadIdentity();
-    glOrtho(0.0, vp_w, 0.0, vp_h, -1.0, 1.0);
-    glMatrixMode(GL_MODELVIEW);  glLoadIdentity();
-    glLineWidth(1.0f);
-    glColor3f(0.38f, 0.38f, 0.38f);
-    glBegin(GL_LINE_LOOP);
-      glVertex2f(0.5f, 0.5f);
-      glVertex2f(vp_w - 0.5f, 0.5f);
-      glVertex2f(vp_w - 0.5f, vp_h - 0.5f);
-      glVertex2f(0.5f, vp_h - 0.5f);
-    glEnd();
+    // 4e. Volumetric raymarched S-IB H-1 plumes, tropospheric smoke wake,
+    //     post-MECO venting, and interstage retrorockets + Al2O3 clouds.
+    //     Rendered after all opaque geometry so the shader clips cleanly
+    //     against the inset depth buffer.
+    if (sib_visible) {
+        glPushMatrix();
+        glMultMatrixd(M_sib_active);
+        m_impl->sib_plume.render(vp_x, vp_y, vp_w, vp_h, plume_st);
+        glPopMatrix();
+    }
+
+    // 5. Crisp 1 px border when rendered as an inset (omitted when main view).
+    if (draw_border) {
+        glDisable(GL_LIGHTING);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_TEXTURE_2D);
+        glDisable(GL_BLEND);
+        glMatrixMode(GL_PROJECTION); glLoadIdentity();
+        glOrtho(0.0, vp_w, 0.0, vp_h, -1.0, 1.0);
+        glMatrixMode(GL_MODELVIEW);  glLoadIdentity();
+        glLineWidth(1.0f);
+        glColor3f(0.38f, 0.38f, 0.38f);
+        glBegin(GL_LINE_LOOP);
+          glVertex2f(0.5f, 0.5f);
+          glVertex2f(vp_w - 0.5f, 0.5f);
+          glVertex2f(vp_w - 0.5f, vp_h - 0.5f);
+          glVertex2f(0.5f, vp_h - 0.5f);
+        glEnd();
+    }
 
     // Restore all GL state.
     glMatrixMode(GL_PROJECTION); glPopMatrix();
