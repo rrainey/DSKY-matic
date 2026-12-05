@@ -69,7 +69,7 @@ constexpr double kBpcBaseObjX     = 56.172;                  // BPC aft station
 constexpr float  kPedestalScale          = 0.01f;
 constexpr float  kPedestalCenterX_raw    = 10.759f;
 constexpr float  kPedestalCenterY_raw    = 4.166f;
-constexpr double kPedestalYawCCW_deg     = 44.07;
+constexpr double kPedestalYawCCW_deg     = (44.07-90.0);
 constexpr double kPedestalMaxMet_sec     = 20.0;
 
 // LES jettison time post-liftoff (matches saturn_ib_stack.c LES_Jettison: T1_sec >= 163.11)
