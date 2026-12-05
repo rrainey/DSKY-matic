@@ -46,6 +46,7 @@ struct VehicleInsetState {
     bool   ieco               = false;
     bool   oeco               = false;
     bool   sivb_ign           = false;
+    bool   sivb_cutoff        = false;
 
     // Active stage atmospheric / flight scalars (for physics-based plumes)
     double altitude_m         = 0.0;
@@ -55,6 +56,9 @@ struct VehicleInsetState {
     double ieco_dt_sec        = -1.0;
     double oeco_dt_sec        = -1.0;
     double sep_dt_sec         = -1.0;
+    double ullage_dt_sec      = -1.0;
+    double sivb_ign_dt_sec    = -1.0;
+    double sivb_cutoff_dt_sec = -1.0;
 
     // Active stage state in ECI (mated stack pre-sep; S-IVB+CSM post-sep)
     double pos_eci_m[3]       = {0.0, 0.0, 0.0};

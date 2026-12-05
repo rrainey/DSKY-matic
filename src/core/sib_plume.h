@@ -1,24 +1,37 @@
 #pragma once
 
 /*
- * Physics-based GLSL volumetric raymarched S-IB propulsion plume, venting,
- * and retrorocket renderer for dskymatic-studio's 3D Saturn IB inset view.
+ * Physics-based GLSL volumetric raymarched Saturn IB propulsion plume,
+ * venting, retrorocket, ullage, J-2, and LES jettison renderer for
+ * dskymatic-studio's 3D Saturn IB vehicle view.
  *
- * Models the visual evolution of the eight Rocketdyne H-1 RP-1/LOX engines
- * (4 inboard @ 3 deg cant coalescing into a 2x-length central plume; 4
- * outboard @ 6 deg cant with distinct outward-angled plumes) and four
- * interstage solid-propellant retrorockets from dense troposphere through
- * near-vacuum staging:
- *   - 1976 US Standard Atmosphere P_a(h), rho_a(h)
- *   - Prandtl-Meyer nozzle-lip expansion angle from P_e / P_eff(h, q_inf)
- *   - Ashkenas-Sherman underexpanded barrel-shock & Mach-disk scaling
- *   - Radiative transfer volumetric raymarching with hardware depth-buffer
- *     occlusion (pixel-perfect sorting against fins, bells, interstage, pad)
- *   - RP-1/LOX soot continuum + oxygen-limited afterburning blackbody color
- *     evolution (white-yellow -> orange-gold barrel/Mach disk -> amber-red
- *     vacuum bell -> ghostly crimson 4-engine IECO)
- *   - Tropospheric sunlit soot/condensation wake & post-MECO residual venting
- *   - 4 interstage retrorocket solid-motor jets + expanding sunlit Al2O3 clouds
+ * S-IB stage (in S-IB body frame):
+ *   - Eight Rocketdyne H-1 RP-1/LOX engines (4 inboard @ 3 deg cant
+ *     coalescing into a 2x-length central plume; 4 outboard @ 6 deg cant
+ *     with distinct outward-angled plumes) from dense troposphere through
+ *     near-vacuum staging (1976 US Standard Atmosphere, Prandtl-Meyer lip
+ *     expansion, Ashkenas-Sherman barrel shock + Mach disk, physical
+ *     exhaust velocity v_e = T/m_dot = 2439-2832 m/s, tropospheric smoke
+ *     wake, post-MECO venting).
+ *   - Four interstage solid-propellant retrorockets aligned to the physical
+ *     steel nozzles on asm_sib.obj (X=28.8036m, R=3.5624m, 9.5 deg cant)
+ *     + expanding sunlit Al2O3 clouds.
+ *
+ * S-IVB upper stage (in S-IVB body frame):
+ *   - Three aft-skirt solid-propellant ullage motors aligned to the physical
+ *     steel nozzles on asm_upper.obj (X=30.057m, R=3.503m, 8.2 deg cant),
+ *     igniting at T3 = 1.10 s (0.28 s before stage sep) through 9.7 s burnout.
+ *   - Rocketdyne J-2 cryogenic LH2/LOX vacuum engine (27.5:1 bell exit at
+ *     X=25.190m, R=1.022m): pre-start cryogenic bleed/chilldown white mist
+ *     cloud (0..1.32 s), collimated incandescent white / pale blue-white
+ *     supersonic core (v_e = 4129 m/s mainstage -> 3281 m/s post-PU shift),
+ *     subtle sunlit H2O vapor expansion fan, and fast SECO cutoff + fading
+ *     cryogenic tailoff.
+ *
+ * BPC/LES assembly (in departing LES body frame):
+ *   - Two Tower Jettison Motor (TE-395) solid-propellant nozzles aligned to
+ *     asm_bpc_les.obj (X=65.278m, Z=+/-0.3683m, 20.54 deg outward cant) +
+ *     sunlit Al2O3 smoke trail during LES jettison (MET >= 163.11 s).
  */
 
 #include <memory>
@@ -47,6 +60,34 @@ struct SibPlumeState {
     float  sun_vis         = 1.0f;
 };
 
+struct UpperPlumeState {
+    double met_sec            = 0.0;
+    bool   liftoff            = false;
+    bool   stage_sep          = false;
+    bool   sivb_ign           = false;
+    bool   sivb_cutoff        = false;
+
+    // Seconds elapsed since rising edges (<0 before the event)
+    double ullage_dt_sec      = -1.0;  // T3 = 1.10 s after OECO (0.28 s before sep)
+    double sivb_ign_dt_sec    = -1.0;  // bS_IVB_EngineStart rising edge
+    double sivb_cutoff_dt_sec = -1.0;  // bSIVCutoff / SECO rising edge
+
+    // Camera position and sun direction expressed in S-IVB (upper stage) body coords
+    double cam_pos_body[3]    = {0.0, 190.0, 0.0};
+    double sun_dir_body[3]    = {1.0, 0.0, 0.0};
+    float  sun_vis            = 1.0f;
+};
+
+struct LesPlumeState {
+    double met_sec         = 0.0;
+    double les_dt_sec      = -1.0;  // seconds since LES_Jettison (<0 while attached)
+
+    // Camera position and sun direction expressed in departing LES body coords
+    double cam_pos_body[3] = {0.0, 190.0, 0.0};
+    double sun_dir_body[3] = {1.0, 0.0, 0.0};
+    float  sun_vis         = 1.0f;
+};
+
 struct PlumeBounceLight {
     bool  active       = false;
     float pos_body[3]  = {0.0f, 0.0f, 0.0f};
@@ -66,10 +107,11 @@ public:
      *  occlusion texture.  Must be called with an active OpenGL context. */
     void init();
 
-    /** Compute dynamic engine/retrorocket bounce light in S-IB body coords
-     *  so the main vehicle renderer illuminates the fins, skirt, and
-     *  interstage with warm flame light. */
+    /** Compute dynamic S-IB engine/retrorocket bounce light in S-IB body coords. */
     static PlumeBounceLight compute_bounce_light(const SibPlumeState &st);
+
+    /** Compute dynamic S-IVB ullage/J-2 bounce light in S-IVB body coords. */
+    static PlumeBounceLight compute_upper_bounce_light(const UpperPlumeState &st);
 
     /** Compute altitude-dependent daytime sky backdrop RGB (deep Florida
      *  tracking-camera navy at sea level fading smoothly to space black
@@ -77,13 +119,20 @@ public:
     static void compute_sky_color(double altitude_m, float sun_elev_sin,
                                   float out_rgb[3]);
 
-    /** Render all active S-IB plumes, smoke/venting, and retrorocket effects
-     *  using volumetric raymarching clipped against the inset depth buffer.
-     *  Caller must have the S-IB body modelview matrix and perspective
-     *  projection matrix active, and (vp_x, vp_y, vp_w, vp_h) set as the
-     *  active inset viewport. */
+    /** Render all active S-IB plumes, smoke/venting, and retrorockets
+     *  (caller must have S-IB body ModelView matrix active). */
     void render(int vp_x, int vp_y, int vp_w, int vp_h,
                 const SibPlumeState &st) const;
+
+    /** Render active S-IVB ullage motors and J-2 cryogenic startup/mainstage/
+     *  SECO plume (caller must have S-IVB upper-stage ModelView matrix active). */
+    void render_upper(int vp_x, int vp_y, int vp_w, int vp_h,
+                      const UpperPlumeState &st) const;
+
+    /** Render active LES Tower Jettison Motor dual plumes + Al2O3 trail
+     *  (caller must have departing LES ModelView matrix active). */
+    void render_les(int vp_x, int vp_y, int vp_w, int vp_h,
+                    const LesPlumeState &st) const;
 
 private:
     struct Impl;

@@ -146,6 +146,86 @@ static double retrorocket_throttle(double dt_sec) {
     return clampd(eval_table(xs, ys, 12, dt_sec) / 180e3, 0.0, 1.0);
 }
 
+// Exact S-IVB solid ullage motor thrust curve from saturn_ib_stack.c (0..9.7 s,
+// 3 motors, peak 17,000 N per motor).
+static double ullage_throttle(double dt_sec) {
+    static constexpr double xs[11] = {
+        0.0, 0.2, 0.25, 0.7, 1.7, 2.7, 3.7, 4.0, 5.2, 6.0, 9.7
+    };
+    static constexpr double ys[11] = {
+        0.0, 15500.0, 17000.0, 16500.0, 16300.0, 16200.0, 14500.0, 9000.0, 2500.0, 1800.0, 0.0
+    };
+    if (dt_sec < 0.0 || dt_sec > 9.7) return 0.0;
+    return clampd(eval_table(xs, ys, 11, dt_sec) / 17000.0, 0.0, 1.0);
+}
+
+// Exact S-IVB J-2 thrust buildup, PU shift, mass flow, and SECO decay tables
+// from saturn_ib_stack.c.
+struct J2Regime {
+    double throttle   = 0.0;     // 0..1 normalized to 1,005.38 kN peak
+    double bleed_vis  = 0.0;     // 0..1 pre-start cryogenic chilldown/bleed cloud
+    double seco_vent  = 0.0;     // 0..1 post-SECO residual white cryo vapor tailoff
+    double vex_mps    = 4129.0;  // physical v_e = T / m_dot [m/s]
+    double pu_shift   = 0.0;     // 0 = 5.5:1 mainstage, 1 = 4.5:1 fuel-rich post-PU
+};
+
+static J2Regime evaluate_j2_regime(const UpperPlumeState &st) {
+    J2Regime r{};
+    if (!st.liftoff || !st.sivb_ign || st.sivb_ign_dt_sec < 0.0) return r;
+
+    constexpr double kPeakThrust_N = 1005382.6012595629;
+    static constexpr double t_in[12] = {
+        147.26, 148.58, 151.50, 151.98, 155.00, 159.18,
+        440.00, 460.00, 477.00, 480.00, 580.00, 592.91
+    };
+    static constexpr double f_out[12] = {
+        0.0, 0.0, 748098.2227, 866037.2227, 880691.4406, kPeakThrust_N,
+        kPeakThrust_N, 959550.6676, 809715.4998, 783273.9996, 783273.9996, 783273.9996
+    };
+    static constexpr double md_out[12] = {
+        238.758, 238.758, 238.758, 240.500, 240.811, 243.490,
+        243.490, 242.499, 239.312, 238.758, 238.758, 238.758
+    };
+    static constexpr double dec_t[16] = {
+        0.0, 0.1, 0.15, 0.18, 0.2, 0.22, 0.24, 0.26, 0.28, 0.3,
+        0.4, 0.5, 0.75, 1.0, 1.5, 2.0
+    };
+    static constexpr double dec_y[16] = {
+        1.0, 1.0, 1.0, 0.98, 0.85, 0.55, 0.3, 0.16, 0.1, 0.07,
+        0.045, 0.033, 0.02, 0.013, 0.007, 0.0
+    };
+
+    const double dt_ign = st.sivb_ign_dt_sec;
+    const double t_bias = dt_ign + 147.26;
+    const double thrust_nom = eval_table(t_in, f_out, 12, t_bias);
+    const double mdot_nom   = eval_table(t_in, md_out, 12, t_bias);
+
+    double decay = 1.0;
+    if (st.sivb_cutoff && st.sivb_cutoff_dt_sec >= 0.0) {
+        decay = eval_table(dec_t, dec_y, 16, st.sivb_cutoff_dt_sec);
+        // Translucent white residual cryo-vapor puff as combustion snaps off
+        r.seco_vent = smoothstep(0.16, 0.32, st.sivb_cutoff_dt_sec)
+                    * (1.0 - smoothstep(0.85, 3.20, st.sivb_cutoff_dt_sec));
+    }
+
+    r.throttle = clampd((thrust_nom / kPeakThrust_N) * decay, 0.0, 1.0);
+    // Pre-start cryogenic LH2/LOX chilldown bleed (0.00..1.32 s while m_dot > 0 and thrust = 0)
+    r.bleed_vis = smoothstep(0.02, 0.18, dt_ign) * (1.0 - smoothstep(1.28, 1.95, dt_ign));
+    r.pu_shift  = smoothstep(458.0, 480.0, t_bias);
+    r.vex_mps   = (thrust_nom > 1e4 && mdot_nom > 1.0)
+                  ? clampd(thrust_nom / mdot_nom, 2600.0, 4200.0)
+                  : 3200.0;
+    return r;
+}
+
+// Apollo Thiokol TE-395 Tower Jettison Motor solid-propellant profile (~1.15 s burn).
+static double les_tjm_throttle(double dt_sec) {
+    static constexpr double xs[6] = {0.0, 0.03, 0.12, 0.82, 0.98, 1.18};
+    static constexpr double ys[6] = {0.0, 0.92, 1.00, 0.94, 0.25, 0.00};
+    if (dt_sec < 0.0 || dt_sec > 1.18) return 0.0;
+    return clampd(eval_table(xs, ys, 6, dt_sec), 0.0, 1.0);
+}
+
 struct H1Regime {
     double th_in      = 0.0;
     double th_out     = 0.0;
@@ -366,7 +446,19 @@ uniform float u_total_len;   // total luminous plume length [m]
 uniform float u_vent_vis;    // 0..1 post-MECO sunlit outgassing trail
 uniform float u_retro_th;    // 0..1 retrorocket active motor thrust
 uniform float u_retro_dt;    // seconds since bStageSep (<0 if inactive)
-uniform float u_pass_mode;   // 0.0 = H-1/smoke/vent box, 1.0 = retrorocket box
+
+// S-IVB ullage, J-2 cryogenic mainstage, & LES Tower Jettison Motor
+uniform float u_ullage_th;   // 0..1 S-IVB solid ullage throttle
+uniform float u_ullage_dt;   // seconds since bUllageMotorStart
+uniform float u_j2_th;       // 0..1 J-2 normalized thrust (1.0 = 1005 kN)
+uniform float u_j2_bleed;    // 0..1 J-2 pre-start cryo bleed cloud
+uniform float u_j2_seco_v;   // 0..1 J-2 post-SECO cryo vapor tailoff
+uniform float u_j2_vex;      // J-2 physical exhaust velocity [m/s] (3281-4129)
+uniform float u_j2_pu;       // 0 = 5.5:1 mainstage, 1 = 4.5:1 PU-shifted
+uniform float u_les_th;      // 0..1 LES Tower Jettison Motor throttle
+uniform float u_les_dt;      // seconds since LES_Jettison
+
+uniform float u_pass_mode;   // 0=H1, 1=Retro, 2=Ullage, 3=J-2, 4=LES TJM
 
 // --- Fast 3D hash & smooth value noise (no uint ops -> GLSL 1.20 safe) ---
 
@@ -534,6 +626,8 @@ void main() {
     float adv_fine       = mod(u_time * u_vex_mps * 0.085, 512.0);
     float adv_smoke      = mod(u_time * max(65.0, u_airspeed) * 0.11, 512.0);
     float adv_retro      = mod(u_time * 2400.0 * 0.045, 512.0);
+    float adv_j2         = mod(u_time * max(2400.0, u_j2_vex) * 0.026, 512.0);
+    float adv_j2_fine    = mod(u_time * max(2400.0, u_j2_vex) * 0.072, 512.0);
 
     for (int i = 0; i < STEPS; ++i) {
         if (T < 0.015) break;
@@ -726,7 +820,7 @@ void main() {
             }
 
             emit *= flicker;
-        } else {
+        } else if (u_pass_mode < 1.5) {
             // =============================================================
             // PASS 1: 4 S-IB Interstage Retrorockets + Expanding Al2O3 Clouds
             //         Exact physical nozzle exits on asm_sib.obj:
@@ -802,6 +896,253 @@ void main() {
                                 if (u_retro_th > 0.02) {
                                     emit += vec3(1.0, 0.40, 0.09) * (u_retro_th * dens * 0.14);
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (u_pass_mode < 2.5) {
+            // =============================================================
+            // PASS 2: 3 S-IVB Aft-Skirt Solid Ullage Rocket Motors
+            //         Exact physical steel nozzle exits on asm_upper.obj:
+            //           X = 30.057 m, R = 3.503 m, r_exit = 0.112 m,
+            //           clock = -150, -30, +90 deg, cant = 8.22 deg outward
+            //           from -X (aligned to SIVB_ullage paint_steel bells).
+            // =============================================================
+            float dt = u_ullage_dt;
+            if (dt >= 0.0 && dt < 11.4) {
+                const float c_u = 0.98973;  // cos(8.22 deg)
+                const float s_u = 0.14297;  // sin(8.22 deg)
+                float trail_env = smoothstep(0.06, 0.35, dt) * (1.0 - smoothstep(4.2, 11.2, dt));
+                vec3  trail_col = mix(vec3(0.95, 0.48, 0.18), vec3(0.62, 0.44, 0.38),
+                                      smoothstep(2.5, 6.5, dt)) * (0.45 + 0.55 * u_sun_vis);
+
+                for (int m = 0; m < 3; ++m) {
+                    vec3 npos;
+                    vec2 rad2;
+                    if (m == 0) {
+                        npos = vec3(30.0571, -1.7754, -3.0196);
+                        rad2 = vec2(-0.5069, -0.8620);
+                    } else if (m == 1) {
+                        npos = vec3(30.0571, -1.7754,  3.0196);
+                        rad2 = vec2(-0.5069,  0.8620);
+                    } else {
+                        npos = vec3(30.0570,  3.5011, -0.0993);
+                        rad2 = vec2( 0.9996, -0.0284);
+                    }
+                    vec3 ndir = vec3(-c_u, s_u * rad2.x, s_u * rad2.y);
+
+                    vec3  rel = p - npos;
+                    float d   = dot(rel, ndir);
+                    if (d < -0.35) continue;
+                    vec3  perp = rel - ndir * d;
+                    float rp   = length(perp);
+
+                    // Active fiery solid-propellant jet (~2400 m/s exhaust, taut vacuum cone)
+                    if (u_ullage_th > 0.01 && d < 16.5) {
+                        float jlen = 7.5 + 6.0 * pow(u_ullage_th, 0.55);
+                        float s    = clamp(d / jlen, 0.0, 1.0);
+                        vec3  tp   = vec3(d * 0.055 - adv_retro, perp.y * 0.85, perp.z * 0.85);
+                        float tn_n = fbm3(tp);
+                        float jrad = (0.115 + max(0.0, d) * 0.36 * pow(s + 0.05, 0.78)) * (0.93 + 0.14 * tn_n);
+                        float nr   = rp / max(0.11, jrad);
+                        if (nr < 1.25) {
+                            float rw = exp(-2.5 * nr * nr) * (1.0 - smoothstep(0.75, 1.25, nr));
+                            float aw = smoothstep(-0.12, 0.22, d) * pow(1.0 - s, 1.35);
+                            float temp_n = mix(0.88, 0.28, s) * (0.86 + 0.24 * tn_n);
+                            emit += plume_blackbody(temp_n) * (u_ullage_th * 1.08 * rw * aw * flicker);
+                        }
+                    }
+
+                    // Sunlit Al2O3 solid-propellant particulate wake along the nozzle path
+                    if (trail_env > 0.005 && d > 0.8 && d < 24.0) {
+                        float su  = clamp((d - 0.8) / 22.0, 0.0, 1.0);
+                        vec3  sp  = vec3(d * 0.14 - mod(u_time * 32.0, 512.0),
+                                         perp.y * 0.36 + float(m) * 3.1,
+                                         perp.z * 0.36);
+                        float sn  = fbm3(sp);
+                        float sr  = (0.55 + 3.8 * pow(su, 0.82)) * (0.78 + 0.44 * sn);
+                        float nr  = rp / sr;
+                        if (nr < 1.15) {
+                            float dens = exp(-2.2 * nr * nr) * smoothstep(0.0, 0.14, su)
+                                       * (1.0 - smoothstep(0.35, 1.0, su)) * max(0.0, sn - 0.20) * 1.5;
+                            float slit = 0.68 + 0.32 * max(0.0, dot(normalize(perp + vec3(1e-4)), u_sun_body));
+                            sigma += trail_env * dens * 0.068;
+                            scat  += trail_col * slit;
+                            if (u_ullage_th > 0.05) {
+                                emit += vec3(1.0, 0.44, 0.12) * (u_ullage_th * dens * 0.09);
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (u_pass_mode < 3.5) {
+            // =============================================================
+            // PASS 3: S-IVB Rocketdyne J-2 Cryogenic LH2/LOX Vacuum Engine
+            //         27.5:1 bell exit on asm_upper.obj: X = 25.190 m,
+            //         R_exit = 1.022 m, firing aft along -X at physical
+            //         v_e = 4129 m/s (5.5:1) -> 3281 m/s (4.5:1 PU shift).
+            //         Clean soot-free H2O/OH chemistry -> crisp collimated
+            //         white / faint cool-white core, far less expansion
+            //         than the sea-level 8:1 H-1 bells.
+            // =============================================================
+            float d   = 25.190 - p.x;   // distance aft of J-2 nozzle exit plane
+            float ryz = length(p.yz);
+
+            // Supersonic axially stretched streaks at physical v_e (~3280-4130 m/s)
+            vec3  p_j2   = vec3(p.x * 0.026 + adv_j2, p.y * 0.72, p.z * 0.72);
+            float turb   = fbm3(p_j2);
+            float fine_t = noise3(vec3(p.x * 0.072 + adv_j2_fine, p.y * 1.25, p.z * 1.25));
+
+            // 1. Pre-start cryogenic LH2/LOX chilldown & bleed mist cloud (0..1.9 s)
+            if (u_j2_bleed > 0.005 && d > -0.4 && d < 18.0) {
+                float bu = clamp((d + 0.2) / 17.5, 0.0, 1.0);
+                vec3  bp = vec3(p.x * 0.16 + mod(u_time * 38.0, 512.0), p.y * 0.34, p.z * 0.34);
+                float bn = fbm3(bp);
+                float br = (1.02 + 5.2 * pow(bu, 0.78)) * (0.78 + 0.44 * bn);
+                float nr = ryz / br;
+                if (nr < 1.18) {
+                    float dens = exp(-2.0 * nr * nr) * smoothstep(-0.3, 0.6, d)
+                               * (1.0 - smoothstep(0.28, 1.0, bu)) * max(0.0, bn - 0.16) * 1.75;
+                    vec3  rn   = normalize(vec3(-0.2, p.y, p.z) + vec3(0.0, 1e-4, 0.0));
+                    float slit = (0.58 + 0.42 * max(0.0, dot(rn, u_sun_body))) * (0.40 + 0.60 * u_sun_vis);
+                    sigma += u_j2_bleed * dens * 0.165;
+                    scat  += vec3(0.94, 0.97, 1.00) * slit;
+                    emit  += vec3(0.42, 0.48, 0.56) * (u_j2_bleed * dens * 0.15);
+                }
+            }
+
+            // 2. Active J-2 mainstage cryogenic plume (clean luminous white core
+            //    + faint translucent cool-white outer H2O vapor expansion fan)
+            if (u_j2_th > 0.01 && d > -0.9 && d < 26.0) {
+                float th_p = pow(u_j2_th, 0.50);
+
+                // (a) Bright incandescent white glow inside & right at the 27.5:1 bell lip
+                if (d > -0.85 && d < 2.6) {
+                    float lip_r  = mix(0.88, 1.06, clamp((d + 0.85) / 1.4, 0.0, 1.0));
+                    float nr_lip = ryz / lip_r;
+                    if (nr_lip < 1.15) {
+                        float rw_l = exp(-2.4 * nr_lip * nr_lip) * (1.0 - smoothstep(0.78, 1.15, nr_lip));
+                        float aw_l = smoothstep(-0.80, -0.05, d) * (1.0 - smoothstep(0.25, 2.5, d));
+                        emit += vec3(1.30, 1.34, 1.42) * (u_j2_th * 1.05 * rw_l * aw_l * (0.90 + 0.20 * turb));
+                    }
+                }
+
+                // (b) Collimated white supersonic exhaust core (narrower than H-1!)
+                float core_len = 10.5 + 5.5 * th_p;
+                if (d > -0.25 && d < core_len * 1.18) {
+                    float s = clamp(d / core_len, 0.0, 1.0);
+                    // Tight vacuum-bell half-angle (~10.5 deg) with subtle standing shock wave
+                    float wave = 0.06 * sin(s * 12.566) * (1.0 - s);
+                    float c_rad = (1.02 + max(0.0, d) * 0.185 + wave) * (0.96 + 0.08 * turb);
+                    float nr = ryz / c_rad;
+                    if (nr < 1.28) {
+                        float rw = exp(-2.6 * nr * nr) * (1.0 - smoothstep(0.72, 1.28, nr));
+                        float aw = smoothstep(-0.22, 0.40, d) * pow(1.0 - s, 1.45);
+                        float shock = 1.0 + 0.14 * max(0.0, cos(s * 12.566)) * (1.0 - s);
+                        float streak = 0.86 + 0.26 * turb + 0.10 * (fine_t - 0.5);
+                        // Pure clean white center tapering to faint cool ice-white at outer edge
+                        vec3  core_col = mix(vec3(1.18, 1.22, 1.30),
+                                             vec3(0.84, 0.91, 1.00),
+                                             clamp(s * 0.72 + nr * 0.38, 0.0, 1.0));
+                        // Post-PU shift (4.5:1 fuel-rich) is fractionally cooler/softer
+                        core_col = mix(core_col, vec3(0.92, 0.96, 1.04), 0.12 * u_j2_pu);
+                        emit += core_col * (u_j2_th * 0.78 * rw * aw * shock * streak);
+                    }
+                }
+
+                // (c) Subtle translucent outer H2O vapor expansion fan (~23 deg half-angle)
+                float fan_len = 18.0 + 6.5 * th_p;
+                if (d > 0.0 && d < fan_len) {
+                    float fu = clamp(d / fan_len, 0.0, 1.0);
+                    float f_rad = (1.04 + d * 0.42 * pow(fu + 0.08, 0.85)) * (0.92 + 0.16 * turb);
+                    float nr = ryz / f_rad;
+                    if (nr < 1.22) {
+                        float rw = exp(-2.3 * nr * nr) * (1.0 - smoothstep(0.70, 1.22, nr));
+                        float aw = smoothstep(0.0, 1.2, d) * pow(1.0 - fu, 1.85);
+                        float streak = 0.78 + 0.38 * turb;
+                        vec3  fan_col = vec3(0.82, 0.89, 0.98) * (0.65 + 0.35 * u_sun_vis);
+                        emit += fan_col * (u_j2_th * 0.095 * rw * aw * streak);
+                    }
+                }
+            }
+
+            // 3. Post-SECO residual sunlit cryogenic vapor tailoff (0.16..3.2 s)
+            if (u_j2_seco_v > 0.005 && d > 0.0 && d < 22.0) {
+                float vu = clamp(d / 21.0, 0.0, 1.0);
+                vec3  vp = vec3(p.x * 0.14 + mod(u_time * 24.0, 512.0), p.y * 0.30, p.z * 0.30);
+                float vn = fbm3(vp);
+                float vr = (1.05 + 5.8 * pow(vu, 0.80)) * (0.78 + 0.44 * vn);
+                float nr = ryz / vr;
+                if (nr < 1.15) {
+                    float dens = exp(-2.1 * nr * nr) * smoothstep(0.0, 0.14, vu)
+                               * (1.0 - vu) * max(0.0, vn - 0.18) * 1.4;
+                    float slit = 0.50 + 0.50 * u_sun_vis;
+                    sigma += u_j2_seco_v * dens * 0.075;
+                    scat  += vec3(0.88, 0.93, 1.00) * slit;
+                }
+            }
+
+            emit *= flicker;
+        } else {
+            // =============================================================
+            // PASS 4: LES Tower Jettison Motor (Thiokol TE-395)
+            //         Two opposing solid-propellant nozzles on asm_bpc_les.obj:
+            //           (65.2780, 0.0, +/-0.3683), r_exit = 0.112 m,
+            //           cant = 20.54 deg outward from -X (clears CM cone).
+            // =============================================================
+            float dt = u_les_dt;
+            if (dt >= 0.0 && dt < 3.4) {
+                const float c_l = 0.9364;  // cos(20.54 deg)
+                const float s_l = 0.3509;  // sin(20.54 deg)
+                float cloud_env = smoothstep(0.03, 0.22, dt) * (1.0 - smoothstep(1.15, 3.25, dt));
+                vec3  cloud_col = mix(vec3(0.96, 0.48, 0.18), vec3(0.66, 0.50, 0.44),
+                                      smoothstep(0.75, 1.85, dt)) * (0.45 + 0.55 * u_sun_vis);
+
+                for (int m = 0; m < 2; ++m) {
+                    float sz   = (m == 0) ? 1.0 : -1.0;
+                    vec3  npos = vec3(65.2780, 0.0, 0.3683 * sz);
+                    vec3  ndir = vec3(-c_l, 0.0, s_l * sz);
+
+                    vec3  rel = p - npos;
+                    float d   = dot(rel, ndir);
+                    if (d < -0.3) continue;
+                    vec3  perp = rel - ndir * d;
+                    float rp   = length(perp);
+
+                    // Active fiery solid-propellant jet (~2400 m/s, crisp vacuum cone)
+                    if (u_les_th > 0.01 && d < 15.0) {
+                        float jlen = 8.5 + 4.5 * u_les_th;
+                        float s    = clamp(d / jlen, 0.0, 1.0);
+                        vec3  tp   = vec3(d * 0.055 - adv_retro, perp.y * 0.90, perp.z * 0.90);
+                        float tn_n = fbm3(tp);
+                        float jrad = (0.112 + max(0.0, d) * 0.38 * pow(s + 0.05, 0.78)) * (0.93 + 0.14 * tn_n);
+                        float nr   = rp / max(0.11, jrad);
+                        if (nr < 1.25) {
+                            float rw = exp(-2.5 * nr * nr) * (1.0 - smoothstep(0.75, 1.25, nr));
+                            float aw = smoothstep(-0.10, 0.20, d) * pow(1.0 - s, 1.32);
+                            float temp_n = mix(0.92, 0.30, s) * (0.86 + 0.24 * tn_n);
+                            emit += plume_blackbody(temp_n) * (u_les_th * 1.15 * rw * aw * flicker);
+                        }
+                    }
+
+                    // Sunlit Al2O3 exhaust puff trailing behind the departing LES
+                    if (cloud_env > 0.005 && d > 0.6 && d < 18.0) {
+                        float su = clamp((d - 0.6) / 16.5, 0.0, 1.0);
+                        vec3  sp = vec3(d * 0.16 - mod(u_time * 36.0, 512.0),
+                                        perp.y * 0.42 + float(m) * 4.3,
+                                        perp.z * 0.42);
+                        float sn = fbm3(sp);
+                        float sr = (0.45 + 3.4 * pow(su, 0.80)) * (0.78 + 0.44 * sn);
+                        float nr = rp / sr;
+                        if (nr < 1.15) {
+                            float dens = exp(-2.2 * nr * nr) * smoothstep(0.0, 0.14, su)
+                                       * (1.0 - smoothstep(0.32, 1.0, su)) * max(0.0, sn - 0.18) * 1.5;
+                            float slit = 0.68 + 0.32 * max(0.0, dot(normalize(perp + vec3(1e-4)), u_sun_body));
+                            sigma += cloud_env * dens * 0.075;
+                            scat  += cloud_col * slit;
+                            if (u_les_th > 0.04) {
+                                emit += vec3(1.0, 0.46, 0.14) * (u_les_th * dens * 0.11);
                             }
                         }
                     }
@@ -905,7 +1246,73 @@ struct SibPlume::Impl {
     GLint loc_vent_vis   = -1;
     GLint loc_retro_th   = -1;
     GLint loc_retro_dt   = -1;
+    GLint loc_ullage_th  = -1;
+    GLint loc_ullage_dt  = -1;
+    GLint loc_j2_th      = -1;
+    GLint loc_j2_bleed   = -1;
+    GLint loc_j2_seco_v  = -1;
+    GLint loc_j2_vex     = -1;
+    GLint loc_j2_pu      = -1;
+    GLint loc_les_th     = -1;
+    GLint loc_les_dt     = -1;
     GLint loc_pass_mode  = -1;
+
+    bool begin_raymarch(int vp_x, int vp_y, int vp_w, int vp_h,
+                        const double cam_pos_body[3],
+                        const double sun_dir_body[3],
+                        float sun_vis, double met_sec) {
+        double mv[16], pr[16], mvp[16];
+        glGetDoublev(GL_MODELVIEW_MATRIX,  mv);
+        glGetDoublev(GL_PROJECTION_MATRIX, pr);
+        mul_mat4(pr, mv, mvp);
+        float inv_mvp[16];
+        if (!invert_mat4(mvp, inv_mvp)) return false;
+
+        glPushAttrib(GL_ALL_ATTRIB_BITS);
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, depth_tex);
+        if (depth_w != vp_w || depth_h != vp_h) {
+            glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24,
+                             vp_x, vp_y, vp_w, vp_h, 0);
+            depth_w = vp_w;
+            depth_h = vp_h;
+        } else {
+            glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, vp_x, vp_y, vp_w, vp_h);
+        }
+
+        glDisable(GL_LIGHTING);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_FRONT);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+
+        gl.use_program(prog);
+        gl.uniform_mat4fv(loc_inv_mvp, 1, GL_FALSE, inv_mvp);
+        gl.uniform4f(loc_vp,
+                     static_cast<float>(vp_x), static_cast<float>(vp_y),
+                     static_cast<float>(vp_w), static_cast<float>(vp_h));
+        gl.uniform3f(loc_cam_body,
+                     static_cast<float>(cam_pos_body[0]),
+                     static_cast<float>(cam_pos_body[1]),
+                     static_cast<float>(cam_pos_body[2]));
+        gl.uniform3f(loc_sun_body,
+                     static_cast<float>(sun_dir_body[0]),
+                     static_cast<float>(sun_dir_body[1]),
+                     static_cast<float>(sun_dir_body[2]));
+        gl.uniform1f(loc_sun_vis,   sun_vis);
+        gl.uniform1i(loc_depth_tex, 0);
+        gl.uniform1f(loc_time,      static_cast<float>(met_sec));
+        return true;
+    }
+
+    void end_raymarch() const {
+        gl.use_program(0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glDepthMask(GL_TRUE);
+        glPopAttrib();
+    }
 };
 
 SibPlume::SibPlume() : m_impl(std::make_unique<Impl>()) {}
@@ -972,6 +1379,15 @@ void SibPlume::init() {
     m_impl->loc_vent_vis  = g.get_uniform_loc(p, "u_vent_vis");
     m_impl->loc_retro_th  = g.get_uniform_loc(p, "u_retro_th");
     m_impl->loc_retro_dt  = g.get_uniform_loc(p, "u_retro_dt");
+    m_impl->loc_ullage_th = g.get_uniform_loc(p, "u_ullage_th");
+    m_impl->loc_ullage_dt = g.get_uniform_loc(p, "u_ullage_dt");
+    m_impl->loc_j2_th     = g.get_uniform_loc(p, "u_j2_th");
+    m_impl->loc_j2_bleed  = g.get_uniform_loc(p, "u_j2_bleed");
+    m_impl->loc_j2_seco_v = g.get_uniform_loc(p, "u_j2_seco_v");
+    m_impl->loc_j2_vex    = g.get_uniform_loc(p, "u_j2_vex");
+    m_impl->loc_j2_pu     = g.get_uniform_loc(p, "u_j2_pu");
+    m_impl->loc_les_th    = g.get_uniform_loc(p, "u_les_th");
+    m_impl->loc_les_dt    = g.get_uniform_loc(p, "u_les_dt");
     m_impl->loc_pass_mode = g.get_uniform_loc(p, "u_pass_mode");
 
     glGenTextures(1, &m_impl->depth_tex);
@@ -1037,6 +1453,52 @@ PlumeBounceLight SibPlume::compute_bounce_light(const SibPlumeState &st) {
     return bl;
 }
 
+PlumeBounceLight SibPlume::compute_upper_bounce_light(const UpperPlumeState &st) {
+    PlumeBounceLight bl{};
+    if (!st.liftoff) return bl;
+
+    const J2Regime j2 = evaluate_j2_regime(st);
+    const double u_th = (st.ullage_dt_sec >= 0.0 && st.ullage_dt_sec < 9.7)
+                        ? ullage_throttle(st.ullage_dt_sec)
+                        : 0.0;
+
+    if (j2.throttle > 0.03) {
+        double flicker = 0.96 + 0.025 * std::sin(st.met_sec * 187.0)
+                              + 0.015 * std::cos(st.met_sec * 311.0);
+        float power = static_cast<float>(std::pow(j2.throttle, 0.65) * flicker);
+        // Clean cool-white cryogenic bounce on S-IVB aft skirt & J-2 bell
+        bl.active      = true;
+        bl.pos_body[0] = 24.0f;
+        bl.pos_body[1] =  0.0f;
+        bl.pos_body[2] =  0.0f;
+        bl.color[0]    = 0.78f * power;
+        bl.color[1]    = 0.84f * power;
+        bl.color[2]    = 0.94f * power;
+        bl.radius_m    = 14.0f;
+        // Blend warm ullage tint while both are firing simultaneously
+        if (u_th > 0.05) {
+            float uw = static_cast<float>(u_th * 0.45);
+            bl.color[0] += 0.95f * uw;
+            bl.color[1] += 0.46f * uw;
+            bl.color[2] += 0.14f * uw;
+        }
+        return bl;
+    }
+
+    if (u_th > 0.03) {
+        float power = static_cast<float>(u_th * 0.72);
+        bl.active      = true;
+        bl.pos_body[0] = 29.4f;
+        bl.pos_body[1] =  0.0f;
+        bl.pos_body[2] =  0.0f;
+        bl.color[0]    = 1.00f * power;
+        bl.color[1]    = 0.48f * power;
+        bl.color[2]    = 0.16f * power;
+        bl.radius_m    = 12.0f;
+    }
+    return bl;
+}
+
 void SibPlume::render(int vp_x, int vp_y, int vp_w, int vp_h,
                       const SibPlumeState &st) const {
     if (!m_impl || m_impl->prog == 0 || vp_w <= 2 || vp_h <= 2) return;
@@ -1048,53 +1510,13 @@ void SibPlume::render(int vp_x, int vp_y, int vp_w, int vp_h,
 
     if (!h1_on && !post_meco_vent && !retro_active) return;
 
-    // Compute exact inverse(Projection * ModelView) in double precision.
-    double mv[16], pr[16], mvp[16];
-    glGetDoublev(GL_MODELVIEW_MATRIX,  mv);
-    glGetDoublev(GL_PROJECTION_MATRIX, pr);
-    mul_mat4(pr, mv, mvp);
-    float inv_mvp[16];
-    if (!invert_mat4(mvp, inv_mvp)) return;
-
-    // Copy current inset depth buffer for pixel-perfect 3D occlusion.
-    glPushAttrib(GL_ALL_ATTRIB_BITS);
-    glEnable(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, m_impl->depth_tex);
-    if (m_impl->depth_w != vp_w || m_impl->depth_h != vp_h) {
-        glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24,
-                         vp_x, vp_y, vp_w, vp_h, 0);
-        m_impl->depth_w = vp_w;
-        m_impl->depth_h = vp_h;
-    } else {
-        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, vp_x, vp_y, vp_w, vp_h);
+    if (!m_impl->begin_raymarch(vp_x, vp_y, vp_w, vp_h,
+                                st.cam_pos_body, st.sun_dir_body,
+                                st.sun_vis, st.met_sec)) {
+        return;
     }
 
-    glDisable(GL_LIGHTING);
-    glDisable(GL_DEPTH_TEST); // raymarcher clips explicitly against u_depth_tex
-    glDepthMask(GL_FALSE);
-    glEnable(GL_CULL_FACE);
-    glCullFace(GL_FRONT);     // render back faces so raymarching works even if camera enters AABB
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); // premultiplied radiative transfer
-
     const auto &g = m_impl->gl;
-    g.use_program(m_impl->prog);
-    g.uniform_mat4fv(m_impl->loc_inv_mvp, 1, GL_FALSE, inv_mvp);
-    g.uniform4f(m_impl->loc_vp,
-                static_cast<float>(vp_x), static_cast<float>(vp_y),
-                static_cast<float>(vp_w), static_cast<float>(vp_h));
-    g.uniform3f(m_impl->loc_cam_body,
-                static_cast<float>(st.cam_pos_body[0]),
-                static_cast<float>(st.cam_pos_body[1]),
-                static_cast<float>(st.cam_pos_body[2]));
-    g.uniform3f(m_impl->loc_sun_body,
-                static_cast<float>(st.sun_dir_body[0]),
-                static_cast<float>(st.sun_dir_body[1]),
-                static_cast<float>(st.sun_dir_body[2]));
-    g.uniform1f(m_impl->loc_sun_vis,   st.sun_vis);
-    g.uniform1i(m_impl->loc_depth_tex, 0);
-
-    g.uniform1f(m_impl->loc_time,      static_cast<float>(st.met_sec));
     g.uniform1f(m_impl->loc_vex_mps,   static_cast<float>(reg.vex_mps));
     g.uniform1f(m_impl->loc_airspeed,  static_cast<float>(st.airspeed_mps));
     g.uniform1f(m_impl->loc_th_in,     static_cast<float>(reg.th_in));
@@ -1148,10 +1570,85 @@ void SibPlume::render(int vp_x, int vp_y, int vp_w, int vp_h,
         draw_box_geometry(bmin, bmax);
     }
 
-    g.use_program(0);
-    glBindTexture(GL_TEXTURE_2D, 0);
-    glDepthMask(GL_TRUE);
-    glPopAttrib();
+    m_impl->end_raymarch();
+}
+
+void SibPlume::render_upper(int vp_x, int vp_y, int vp_w, int vp_h,
+                            const UpperPlumeState &st) const {
+    if (!m_impl || m_impl->prog == 0 || vp_w <= 2 || vp_h <= 2 || !st.liftoff) return;
+
+    const bool ullage_active = (st.ullage_dt_sec >= 0.0 && st.ullage_dt_sec < 11.4);
+    const J2Regime j2 = evaluate_j2_regime(st);
+    const bool j2_active = (j2.throttle > 0.005 || j2.bleed_vis > 0.005 || j2.seco_vent > 0.005);
+
+    if (!ullage_active && !j2_active) return;
+
+    if (!m_impl->begin_raymarch(vp_x, vp_y, vp_w, vp_h,
+                                st.cam_pos_body, st.sun_dir_body,
+                                st.sun_vis, st.met_sec)) {
+        return;
+    }
+
+    const auto &g = m_impl->gl;
+    float u_th = ullage_active
+                 ? static_cast<float>(ullage_throttle(st.ullage_dt_sec))
+                 : 0.0f;
+    g.uniform1f(m_impl->loc_ullage_th, u_th);
+    g.uniform1f(m_impl->loc_ullage_dt, static_cast<float>(st.ullage_dt_sec));
+    g.uniform1f(m_impl->loc_j2_th,     static_cast<float>(j2.throttle));
+    g.uniform1f(m_impl->loc_j2_bleed,  static_cast<float>(j2.bleed_vis));
+    g.uniform1f(m_impl->loc_j2_seco_v, static_cast<float>(j2.seco_vent));
+    g.uniform1f(m_impl->loc_j2_vex,    static_cast<float>(j2.vex_mps));
+    g.uniform1f(m_impl->loc_j2_pu,     static_cast<float>(j2.pu_shift));
+
+    // Pass 2: 3 S-IVB aft-skirt solid ullage rocket motors
+    if (ullage_active) {
+        const float bmin[3] = {  5.0f, -14.0f, -14.0f};
+        const float bmax[3] = { 31.2f,  14.0f,  14.0f};
+        g.uniform1f(m_impl->loc_pass_mode, 2.0f);
+        g.uniform3f(m_impl->loc_box_min, bmin[0], bmin[1], bmin[2]);
+        g.uniform3f(m_impl->loc_box_max, bmax[0], bmax[1], bmax[2]);
+        draw_box_geometry(bmin, bmax);
+    }
+
+    // Pass 3: S-IVB J-2 cryogenic LH2/LOX engine (bleed + mainstage + SECO tailoff)
+    if (j2_active) {
+        const float bmin[3] = { -2.5f, -13.0f, -13.0f};
+        const float bmax[3] = { 26.8f,  13.0f,  13.0f};
+        g.uniform1f(m_impl->loc_pass_mode, 3.0f);
+        g.uniform3f(m_impl->loc_box_min, bmin[0], bmin[1], bmin[2]);
+        g.uniform3f(m_impl->loc_box_max, bmax[0], bmax[1], bmax[2]);
+        draw_box_geometry(bmin, bmax);
+    }
+
+    m_impl->end_raymarch();
+}
+
+void SibPlume::render_les(int vp_x, int vp_y, int vp_w, int vp_h,
+                          const LesPlumeState &st) const {
+    if (!m_impl || m_impl->prog == 0 || vp_w <= 2 || vp_h <= 2) return;
+    if (st.les_dt_sec < 0.0 || st.les_dt_sec >= 3.4) return;
+
+    if (!m_impl->begin_raymarch(vp_x, vp_y, vp_w, vp_h,
+                                st.cam_pos_body, st.sun_dir_body,
+                                st.sun_vis, st.met_sec)) {
+        return;
+    }
+
+    const auto &g = m_impl->gl;
+    float les_th = static_cast<float>(les_tjm_throttle(st.les_dt_sec));
+    g.uniform1f(m_impl->loc_les_th, les_th);
+    g.uniform1f(m_impl->loc_les_dt, static_cast<float>(st.les_dt_sec));
+
+    // Pass 4: Tight bounding box around the 2 TJM nozzles at (65.28, 0, +/-0.37)
+    const float bmin[3] = { 46.0f,  -7.0f, -12.0f};
+    const float bmax[3] = { 66.2f,   7.0f,  12.0f};
+    g.uniform1f(m_impl->loc_pass_mode, 4.0f);
+    g.uniform3f(m_impl->loc_box_min, bmin[0], bmin[1], bmin[2]);
+    g.uniform3f(m_impl->loc_box_max, bmax[0], bmax[1], bmax[2]);
+    draw_box_geometry(bmin, bmax);
+
+    m_impl->end_raymarch();
 }
 
 } // namespace dskymatic

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-05
+
+### Added
+- Volumetric GLSL 1.20 upper-stage and LES propulsion plumes in `SibPlume` ([`src/core/sib_plume.cpp`](src/core/sib_plume.cpp)):
+  - **S-IVB Solid Ullage Motors**: 3 solid-propellant jets aligned to the physical `paint_steel` ullage nozzles on `asm_upper.obj` (`X = 30.057 m`, `R = 3.503 m`, `8.22°` cant), firing at LVDC `T3 = 1.10 s` (`0.28 s` before staging) through `9.7 s` burnout with sunlit Al₂O₃ trails.
+  - **S-IVB Rocketdyne J-2 Cryogenic LH₂/LOX Engine**: Pre-start cryogenic chilldown/bleed white mist cloud (`0..1.32 s`), collimated incandescent white / pale cool-white supersonic vacuum core (`v_e = 4,129 m/s` mainstage → `3,281 m/s` post-PU shift) exiting the 27.5:1 bell (`X = 25.190 m`, `R = 1.022 m`), subtle sunlit H₂O vapor expansion fan, and live SECO (`IgmTraceSample::bCutoff`) fast snap-off + fading cryogenic tailoff.
+  - **LES Tower Jettison Motor (TE-395)**: 2 solid-propellant plumes aligned to the physical TJM nozzles on `asm_bpc_les.obj` (`X = 65.278 m`, `Z = ±0.3683 m`, `20.54°` outward cant) rendered in the departing LES rigid-body frame with sunlit Al₂O₃ exhaust trails.
+- Dedicated dynamic S-IVB bounce lighting (`GL_LIGHT2`, blending warm amber ullage light into cool-white J-2 illumination on the aft skirt and bell) alongside S-IB bounce lighting (`GL_LIGHT1`).
+
 ## [1.0.3] - 2026-12-05
 
 ### Added

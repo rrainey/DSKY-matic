@@ -973,33 +973,78 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
     plume_st.sun_dir_body[1] = dot(R_sib_active.col1, sun_eci);
     plume_st.sun_dir_body[2] = dot(R_sib_active.col2, sun_eci);
 
-    // Dynamic warm engine/retrorocket bounce light (GL_LIGHT1) on rocket hull
+    // Prepare S-IVB upper-stage plume state (camera & sun in S-IVB body frame)
+    UpperPlumeState upper_plume_st;
+    upper_plume_st.met_sec            = met_sec;
+    upper_plume_st.liftoff            = st.liftoff;
+    upper_plume_st.stage_sep          = st.stage_sep;
+    upper_plume_st.sivb_ign           = st.sivb_ign;
+    upper_plume_st.sivb_cutoff        = st.sivb_cutoff;
+    upper_plume_st.ullage_dt_sec      = st.ullage_dt_sec;
+    // Fallback if caller did not populate ullage_dt_sec explicitly:
+    // LVDC fires ullage at T3 = 1.10 s after OECO (0.28 s before stage sep).
+    if (upper_plume_st.ullage_dt_sec < 0.0) {
+        if (st.oeco && st.oeco_dt_sec >= 1.10) {
+            upper_plume_st.ullage_dt_sec = st.oeco_dt_sec - 1.10;
+        } else if (st.stage_sep && st.sep_dt_sec >= 0.0) {
+            upper_plume_st.ullage_dt_sec = st.sep_dt_sec + 0.28;
+        }
+    }
+    upper_plume_st.sivb_ign_dt_sec    = st.sivb_ign_dt_sec;
+    upper_plume_st.sivb_cutoff_dt_sec = st.sivb_cutoff_dt_sec;
+    upper_plume_st.sun_vis            = sun_vis;
+
+    V3 cam_rel_u = cam_pos - sivb_center_shift;
+    upper_plume_st.cam_pos_body[0] = dot(R_upper.col0, cam_rel_u);
+    upper_plume_st.cam_pos_body[1] = dot(R_upper.col1, cam_rel_u);
+    upper_plume_st.cam_pos_body[2] = dot(R_upper.col2, cam_rel_u);
+    upper_plume_st.sun_dir_body[0] = dot(R_upper.col0, sun_eci);
+    upper_plume_st.sun_dir_body[1] = dot(R_upper.col1, sun_eci);
+    upper_plume_st.sun_dir_body[2] = dot(R_upper.col2, sun_eci);
+
+    // Dynamic engine/retrorocket/ullage/J-2 bounce lights:
+    //   GL_LIGHT1 = S-IB (H-1 engines or retrorockets)
+    //   GL_LIGHT2 = S-IVB (ullage motors or cryogenic J-2)
+    auto apply_point_light = [](GLenum light_id, const V3 &world_p, const float col[3]) {
+        const GLfloat lpos[4]  = {
+            static_cast<GLfloat>(world_p.x),
+            static_cast<GLfloat>(world_p.y),
+            static_cast<GLfloat>(world_p.z),
+            1.0f
+        };
+        const GLfloat lamb[4]  = {0.0f, 0.0f, 0.0f, 1.0f};
+        const GLfloat ldiff[4] = {col[0], col[1], col[2], 1.0f};
+        const GLfloat lspec[4] = {col[0] * 0.45f, col[1] * 0.45f, col[2] * 0.45f, 1.0f};
+        glEnable(light_id);
+        glLightfv(light_id, GL_POSITION, lpos);
+        glLightfv(light_id, GL_AMBIENT,  lamb);
+        glLightfv(light_id, GL_DIFFUSE,  ldiff);
+        glLightfv(light_id, GL_SPECULAR, lspec);
+        glLightf (light_id, GL_CONSTANT_ATTENUATION,  0.35f);
+        glLightf (light_id, GL_LINEAR_ATTENUATION,    0.04f);
+        glLightf (light_id, GL_QUADRATIC_ATTENUATION, 0.008f);
+    };
+
     if (sib_visible) {
         PlumeBounceLight bl = SibPlume::compute_bounce_light(plume_st);
         if (bl.active) {
             V3 lp_world = t_sib_active + R_sib_active.mul({bl.pos_body[0], bl.pos_body[1], bl.pos_body[2]});
-            const GLfloat l1_pos[4]  = {
-                static_cast<GLfloat>(lp_world.x),
-                static_cast<GLfloat>(lp_world.y),
-                static_cast<GLfloat>(lp_world.z),
-                1.0f  // local point light
-            };
-            const GLfloat l1_amb[4]  = {0.0f, 0.0f, 0.0f, 1.0f};
-            const GLfloat l1_diff[4] = {bl.color[0], bl.color[1], bl.color[2], 1.0f};
-            const GLfloat l1_spec[4] = {bl.color[0] * 0.45f, bl.color[1] * 0.45f, bl.color[2] * 0.45f, 1.0f};
-            glEnable(GL_LIGHT1);
-            glLightfv(GL_LIGHT1, GL_POSITION, l1_pos);
-            glLightfv(GL_LIGHT1, GL_AMBIENT,  l1_amb);
-            glLightfv(GL_LIGHT1, GL_DIFFUSE,  l1_diff);
-            glLightfv(GL_LIGHT1, GL_SPECULAR, l1_spec);
-            glLightf (GL_LIGHT1, GL_CONSTANT_ATTENUATION,  0.35f);
-            glLightf (GL_LIGHT1, GL_LINEAR_ATTENUATION,    0.04f);
-            glLightf (GL_LIGHT1, GL_QUADRATIC_ATTENUATION, 0.008f);
+            apply_point_light(GL_LIGHT1, lp_world, bl.color);
         } else {
             glDisable(GL_LIGHT1);
         }
     } else {
         glDisable(GL_LIGHT1);
+    }
+
+    {
+        PlumeBounceLight ubl = SibPlume::compute_upper_bounce_light(upper_plume_st);
+        if (ubl.active) {
+            V3 lp_world = sivb_center_shift + R_upper.mul({ubl.pos_body[0], ubl.pos_body[1], ubl.pos_body[2]});
+            apply_point_light(GL_LIGHT2, lp_world, ubl.color);
+        } else {
+            glDisable(GL_LIGHT2);
+        }
     }
 
     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
@@ -1023,6 +1068,13 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
 
     // 4c. BPC + LES assembly: attached until LES_Jettison (MET >= 163.11 s),
     //     then pulled rapidly forward along +X by the Tower Jettison Motor.
+    bool   les_firing = false;
+    double les_dt     = -1.0;
+    Mat3   R_les      = R_upper;
+    V3     t_les      = sivb_center_shift;
+    double M_les[16];
+    std::memcpy(M_les, M_upper, sizeof M_upper);
+
     if (m_impl->bpc_les.valid()) {
         const double met = st.sim_elapsed_sec - st.liftoff_offset_sec;
         if (!st.liftoff || met < kLesJettisonMet_sec) {
@@ -1031,19 +1083,26 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
             m_impl->draw_assembly(m_impl->bpc_les, m_impl->materials);
             glPopMatrix();
         } else {
-            const double dt = met - kLesJettisonMet_sec;
-            if (dt < 5.0) {
+            les_dt = met - kLesJettisonMet_sec;
+            if (les_dt < 5.0) {
                 // Realistic Tower Jettison Motor departure (~5.5 g along +X
                 // with gentle pitch-off away from the flight path).
-                const double dx    = 0.5 * 55.0 * dt * dt;
-                const double dz    = 0.5 * 8.0  * dt * dt;
-                const double pitch = 12.0 * dt;  // deg around +Y
+                const double dx    = 0.5 * 55.0 * les_dt * les_dt;
+                const double dz    = 0.5 * 8.0  * les_dt * les_dt;
+                const double rad_p = (12.0 * les_dt) * kDegToRad;  // rad around +Y
+                const double cp    = std::cos(rad_p);
+                const double sp    = std::sin(rad_p);
+                R_les.col0 = R_upper.mul({cp, 0.0, -sp});
+                R_les.col1 = R_upper.col1;
+                R_les.col2 = R_upper.mul({sp, 0.0,  cp});
+                t_les = sivb_center_shift
+                      + R_upper.mul({kBpcBaseObjX + dx, 0.0, dz})
+                      - R_les.mul({kBpcBaseObjX, 0.0, 0.0});
+                make_gl_matrix(R_les, t_les, M_les);
+                les_firing = (les_dt < 3.4);
+
                 glPushMatrix();
-                glMultMatrixd(M_upper);
-                glTranslated(dx, 0.0, dz);
-                glTranslated(kBpcBaseObjX, 0.0, 0.0);
-                glRotated(pitch, 0.0, 1.0, 0.0);
-                glTranslated(-kBpcBaseObjX, 0.0, 0.0);
+                glMultMatrixd(M_les);
                 m_impl->draw_assembly(m_impl->bpc_les, m_impl->materials);
                 glPopMatrix();
             }
@@ -1097,14 +1156,38 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
         }
     }
 
-    // 4e. Volumetric raymarched S-IB H-1 plumes, tropospheric smoke wake,
-    //     post-MECO venting, and interstage retrorockets + Al2O3 clouds.
+    // 4e. Volumetric raymarched propulsion plumes, venting, retrorockets,
+    //     S-IVB ullage & J-2, and LES Tower Jettison Motor.
     //     Rendered after all opaque geometry so the shader clips cleanly
-    //     against the inset depth buffer.
+    //     against the inset depth buffer in each stage's exact 6-DoF frame.
     if (sib_visible) {
         glPushMatrix();
         glMultMatrixd(M_sib_active);
         m_impl->sib_plume.render(vp_x, vp_y, vp_w, vp_h, plume_st);
+        glPopMatrix();
+    }
+
+    glPushMatrix();
+    glMultMatrixd(M_upper);
+    m_impl->sib_plume.render_upper(vp_x, vp_y, vp_w, vp_h, upper_plume_st);
+    glPopMatrix();
+
+    if (les_firing) {
+        LesPlumeState les_st;
+        les_st.met_sec    = met_sec;
+        les_st.les_dt_sec = les_dt;
+        les_st.sun_vis    = sun_vis;
+        V3 cam_rel_l = cam_pos - t_les;
+        les_st.cam_pos_body[0] = dot(R_les.col0, cam_rel_l);
+        les_st.cam_pos_body[1] = dot(R_les.col1, cam_rel_l);
+        les_st.cam_pos_body[2] = dot(R_les.col2, cam_rel_l);
+        les_st.sun_dir_body[0] = dot(R_les.col0, sun_eci);
+        les_st.sun_dir_body[1] = dot(R_les.col1, sun_eci);
+        les_st.sun_dir_body[2] = dot(R_les.col2, sun_eci);
+
+        glPushMatrix();
+        glMultMatrixd(M_les);
+        m_impl->sib_plume.render_les(vp_x, vp_y, vp_w, vp_h, les_st);
         glPopMatrix();
     }
 
