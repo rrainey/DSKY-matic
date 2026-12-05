@@ -71,14 +71,16 @@ jobs:
   build-windows:
     name: Windows 11 x86_64 (MSYS2 UCRT64)
     runs-on: windows-latest
+    env:
+      GIT_CONFIG_COUNT: 2
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: false
+      GIT_CONFIG_KEY_1: core.eol
+      GIT_CONFIG_VALUE_1: lf
     defaults:
       run:
         shell: msys2 {0}
     steps:
-      - name: Disable Git CRLF conversion before checkout
-        shell: bash
-        run: git config --global core.autocrlf false
-
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
@@ -114,7 +116,9 @@ jobs:
 
       - name: Configure and build dskymatic-studio
         run: |
-          git config --global core.autocrlf false
+          sed -i 's/\r$//' Apollo-Saturn-IB/third_party/virtualagc-patches/yaagc-embed-tweaks.patch
+          file Apollo-Saturn-IB/third_party/virtualagc-patches/yaagc-embed-tweaks.patch || true
+          git config --list --show-origin | grep -iE 'crlf|eol' || true
           cmake -S . -B build-win \
             -G Ninja \
             -DCMAKE_BUILD_TYPE=Release
