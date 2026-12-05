@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-05
+
+### Fixed
+- Aligned the `MapView` launch-overview timeline event markers (`IECO`, `MECO`, `STAGING`, `IGM START`, `SECO / INS`) with the actual `SaturnIBStack` simulation event times so timeline progress matches S-IB separation and staging in the 3D vehicle inset (#3).
+- Fixed Windows CI release build line-ending handling (`GIT_CONFIG_*` LF settings) and MinGW C11 / `WIN32` definitions.
+
 ## [1.0.1] - 2026-12-04
 
 ### Added

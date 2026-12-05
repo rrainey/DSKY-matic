@@ -72,18 +72,19 @@ static double slant_dist_for_velocity_mps(double v_mps) {
     return kCamSlantNearKm + t * (kCamSlantFarKm - kCamSlantNearKm);
 }
 
-// Timeline (AS-205): approximate mission-event times post-liftoff (sec).
-// label_side = +1 → label above the baseline, 0 → below, −1 → tick only
-// (no label).  Alternating sides keeps the close-cluster events (MECO /
-// STAGING / IGM START around T+150-180 s) readable.
+// Timeline (AS-205): simulated mission-event times post-liftoff (sec),
+// matching SaturnIBStack's discrete edges (bIECO, bOECO, bStageSep,
+// igm_enable, SECO).  label_side = +1 → label above the baseline,
+// 0 → below, −1 → tick only (no label).  Alternating sides keeps the
+// close-cluster events (MECO / STAGING / IGM START) readable.
 struct TimelineEvent { double t_sec; const char *label; int label_side; };
 constexpr TimelineEvent kAS205Events[] = {
     {   0.0, "LIFTOFF",    0 },
-    { 144.0, nullptr,     -1 },  // IECO — tick only
-    { 152.0, "MECO",       1 },  // above
-    { 155.0, "STAGING",    0 },  // below  (S-IB sep + S-IVB ignition)
-    { 180.0, "IGM\nSTART", 1 },  // above, two-line left-justified
-    { 614.0, "SECO / INS", 0 },  // below
+    { 140.8, nullptr,     -1 },  // IECO — tick only
+    { 143.8, "MECO",       1 },  // above (OECO)
+    { 145.2, "STAGING",    0 },  // below (bStageSep @ 145.15, S-IVB ign @ 146.50)
+    { 168.9, "IGM\nSTART", 1 },  // above, two-line left-justified (igm_enable @ 168.85)
+    { 614.5, "SECO / INS", 0 },  // below
 };
 
 // --- Math helpers ----------------------------------------------------
