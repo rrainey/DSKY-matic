@@ -251,9 +251,15 @@ static H1Regime evaluate_h1_regime(const SibPlumeState &st) {
     r.p_amb_pa = at.pressure_pa;
     r.rho_amb  = at.density_kgm3;
 
-    if (!st.liftoff) return r;
+    // Pre-liftoff H-1 ignition sequence begins at T-3.0 s on the LC-34 hold-down
+    // arms (pairs ignite staggered over ~0.6 s, reaching 100% thrust by T-1.0 s).
+    const bool pre_liftoff_ign = (!st.liftoff && st.met_sec >= -3.05 && st.met_sec < 5.0
+                                  && st.h_above_pad_m < 100.0);
+    if (!st.liftoff && !pre_liftoff_ign) return r;
 
-    double ig = smoothstep(-0.05, 0.15, st.met_sec);
+    double ig = st.liftoff
+                ? 1.0
+                : smoothstep(-3.0, -1.05, st.met_sec);
     r.th_in  = st.ieco ? ((st.ieco_dt_sec >= 0.0) ? h1_cutoff_throttle(st.ieco_dt_sec) : 0.0) : ig;
     r.th_out = st.oeco ? ((st.oeco_dt_sec >= 0.0) ? h1_cutoff_throttle(st.oeco_dt_sec) : 0.0) : ig;
     r.active_n = 4.0 * r.th_in + 4.0 * r.th_out;
@@ -460,7 +466,14 @@ uniform float u_les_dt;      // seconds since LES_Jettison
 uniform vec3  u_aps_m1;      // APS Module I (+Z) levels: (P, II, IV)
 uniform vec3  u_aps_m3;      // APS Module III (-Z) levels: (P, II, IV)
 
-uniform float u_pass_mode;   // 0=H1, 1=Retro, 2=Ullage, 3=J-2, 4=LES TJM, 5=APS
+// LC-34 pad liftoff ground plume, flame deflector, & water deluge uniforms
+uniform float u_h1_dclip;    // max aft distance for H-1 jet before hitting pad ground
+uniform float u_pad_th;      // 0..1 H-1 ignition/burn throttle at pad
+uniform float u_pad_deluge;  // 0..1 water deluge curtain intensity (T-5 s+)
+uniform float u_pad_h;       // vehicle height above hold-down plane [m]
+uniform float u_pad_tau;     // seconds since H-1 ignition (MET + 3.0 s)
+
+uniform float u_pass_mode;   // 0=H1, 1=Retro, 2=Ullage, 3=J-2, 4=LES, 5=APS, 6=LC-34 Pad
 
 // --- Fast 3D hash & smooth value noise (no uint ops -> GLSL 1.20 safe) ---
 
@@ -635,9 +648,10 @@ void main() {
     // Interleaved gradient noise per-pixel ray jitter to eliminate step banding
     float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 
-    const int STEPS = 52;
+    const int MAX_STEPS = 72;
+    int   n_steps   = (u_pass_mode > 5.5) ? 72 : 52;
     float march_len = t_end - t_start;
-    float ds = march_len / float(STEPS);
+    float ds = march_len / float(n_steps);
 
     vec3  L_accum = vec3(0.0);
     float T       = 1.0;
@@ -659,7 +673,8 @@ void main() {
     float adv_j2         = mod(u_time * max(2400.0, u_j2_vex) * 0.026, 512.0);
     float adv_j2_fine    = mod(u_time * max(2400.0, u_j2_vex) * 0.072, 512.0);
 
-    for (int i = 0; i < STEPS; ++i) {
+    for (int i = 0; i < MAX_STEPS; ++i) {
+        if (i >= n_steps) break;
         if (T < 0.015) break;
         float t = t_start + (float(i) + jitter) * ds;
         vec3  p = ro + rd * t;
@@ -674,6 +689,7 @@ void main() {
             // =============================================================
             float d   = -p.x;                // distance aft of nozzle exit plane
             float ryz = length(p.yz);
+            float pad_clip = 1.0 - smoothstep(u_h1_dclip - 1.8, u_h1_dclip + 0.4, d);
 
             // Physical supersonic exhaust advection at v_e (~2440-2830 m/s = 8000-9300 ft/s):
             // In a single 1/60s frame, exhaust travels ~44 m, so eddies stretch into taut
@@ -816,21 +832,25 @@ void main() {
 
             // 5. Tropospheric sunlit kerosene soot / condensation smoke wake (24s & 40s!)
             //    Decelerated by ambient air to vehicle slipstream speed (u_airspeed).
-            if (active_frac > 0.01 && u_tropo_o2 > 0.12 && d > 13.0 && d < 88.0) {
+            //    Near the launch pad (u_h1_dclip < 90 m), entrained deluge steam
+            //    forms a thicker bright sunlit cream-white vertical column.
+            if (active_frac > 0.01 && u_tropo_o2 > 0.12 && d > 11.0 && d < 88.0) {
                 float smoke_vis = smoothstep(0.12, 0.55, u_tropo_o2) * active_frac;
-                float su = clamp((d - 13.0) / 72.0, 0.0, 1.0);
+                float pad_steam = 1.0 - smoothstep(18.0, 85.0, u_h1_dclip);
+                float su = clamp((d - 11.0) / 74.0, 0.0, 1.0);
                 vec3  sp = vec3(p.x * 0.11 + adv_smoke, p.y * 0.18, p.z * 0.18);
                 float sn = fbm3(sp);
-                float sw_rad = (2.8 + 7.2 * pow(su, 0.82)) * (0.76 + 0.48 * sn);
+                float sw_rad = (2.8 + (7.2 + 4.5 * pad_steam) * pow(su, 0.80)) * (0.76 + 0.48 * sn);
                 float nr = ryz / sw_rad;
                 if (nr < 1.15) {
-                    float d_smoke = exp(-2.1 * nr * nr) * smoothstep(0.0, 0.16, su) * (1.0 - smoothstep(0.45, 1.0, su));
-                    d_smoke *= max(0.0, sn - 0.22) * 1.45;
+                    float d_smoke = exp(-2.0 * nr * nr) * smoothstep(0.0, 0.14, su) * (1.0 - smoothstep(0.45, 1.0, su));
+                    d_smoke *= max(0.0, sn - 0.20) * (1.45 + 0.85 * pad_steam);
                     vec3 radial_n = normalize(vec3(0.0, p.y, p.z) + vec3(0.0, 1e-4, 0.0));
                     float sun_lit = (0.62 + 0.38 * max(0.0, dot(radial_n, u_sun_body))) * (0.45 + 0.55 * u_sun_vis);
-                    float s_t = smoke_vis * d_smoke * 0.065;
+                    float s_t = smoke_vis * d_smoke * (0.065 + 0.115 * pad_steam);
                     sigma += s_t;
-                    scat  += vec3(0.56, 0.62, 0.78) * sun_lit;
+                    vec3 wake_col = mix(vec3(0.56, 0.62, 0.78), vec3(0.92, 0.90, 0.88), pad_steam);
+                    scat  += wake_col * sun_lit;
                 }
             }
 
@@ -849,7 +869,8 @@ void main() {
                 }
             }
 
-            emit *= flicker;
+            emit *= flicker * pad_clip;
+            sigma *= pad_clip;
         } else if (u_pass_mode < 1.5) {
             // =============================================================
             // PASS 1: 4 S-IB Interstage Retrorockets + Expanding Al2O3 Clouds
@@ -1178,7 +1199,7 @@ void main() {
                     }
                 }
             }
-        } else {
+        } else if (u_pass_mode < 5.5) {
             // =============================================================
             // PASS 5: S-IVB APS 6 Hypergolic 150-lbf Attitude Thrusters
             //         Exact nozzle exits on revised AS-205 asm_upper.obj:
@@ -1192,6 +1213,150 @@ void main() {
             eval_aps_jet(p, vec3(30.6781,  0.0000, -3.7706), vec3(0.0,  0.0, -1.0), u_aps_m3.x, adv_aps, flicker, emit);
             eval_aps_jet(p, vec3(30.8051, -0.3099, -3.5370), vec3(0.0, -1.0,  0.0), u_aps_m3.y, adv_aps, flicker, emit);
             eval_aps_jet(p, vec3(30.5511,  0.3099, -3.5370), vec3(0.0,  1.0,  0.0), u_aps_m3.z, adv_aps, flicker, emit);
+        } else {
+            // =============================================================
+            // PASS 6: LC-34 Liftoff Ground Plume, Flame Deflector Exhaust,
+            //         & Water Deluge Steam (in exact LC-34 pedestal frame:
+            //           Z = 0 ground, Deflector_Mesh X = -6.8..+6.6 m,
+            //           side walls Y = +/-4.0 m, open exits +X (SE) & -X (NW),
+            //           Deluge_Pipe_Torus R = 3.65 m @ Z = 6.8..8.95 m)
+            // =============================================================
+            if (p.z >= -0.05) {
+                float ax   = abs(p.x);
+                float ay   = abs(p.y);
+                float rxy  = length(p.xy);
+                float sx   = (p.x >= 0.0) ? 1.0 : -1.0;
+                float tau  = max(0.0, u_pad_tau);
+                // Deflector impingement strongest at hold-down & early liftoff
+                float imp  = u_pad_th / (1.0 + pow(max(0.0, u_pad_h) / 18.0, 1.85));
+                float fade_out = 1.0 - smoothstep(14.5, 22.5, tau);
+
+                // 1. Water Deluge Spray Curtain (T-5 s -> flashes to steam on ignition)
+                if (u_pad_deluge > 0.01 && rxy < 7.8 && p.z < 11.2) {
+                    float ring_d = abs(rxy - 3.65) / 1.95;
+                    float fill_d = rxy / 5.2;
+                    float radial_m = max(exp(-1.8 * ring_d * ring_d), 0.55 * exp(-2.0 * fill_d * fill_d));
+                    float z_w = smoothstep(0.0, 0.9, p.z) * (1.0 - smoothstep(8.2, 10.6, p.z));
+                    vec3  dp = vec3(p.x * 0.38, p.y * 0.38, p.z * 0.32 + mod(u_time * 14.0, 512.0));
+                    float dn = fbm3(dp);
+                    float d_mist = radial_m * z_w * max(0.0, dn - 0.14) * 1.65;
+                    float s_del = u_pad_deluge * (1.0 - 0.55 * imp) * d_mist * 0.38;
+                    sigma += s_del;
+                    scat  += vec3(0.84, 0.89, 0.96) * (0.62 + 0.38 * u_sun_vis);
+                }
+
+                // 2. Dual Horizontal Flame Deflector Exhaust Jets (+X SE & -X NW)
+                //    Blazing white-yellow-orange core confined inside deflector
+                //    trench (|X|<6.6, |Y|<3.9) and blasting furiously out both ends!
+                if (imp > 0.015 && ax < 56.0 && ay < 20.0 && p.z < 20.0) {
+                    float jet_len = 14.0 + 34.0 * smoothstep(0.0, 0.65, tau) * imp;
+                    float u_x     = clamp(ax / max(1.0, jet_len), 0.0, 1.0);
+                    float out_x   = max(0.0, ax - 6.2);
+                    float half_y  = 3.4 + 0.30 * out_x;
+                    float z_ctr   = 2.3 + 0.18 * out_x + 0.6 * exp(-ax * 0.25);
+                    float half_z  = 2.3 + 0.22 * out_x + 1.1 * exp(-ax * 0.28);
+
+                    float ny = ay / half_y;
+                    float nz = (p.z - z_ctr) / half_z;
+                    float r2 = ny * ny + nz * nz;
+                    if (r2 < 1.45) {
+                        float adv_jet = mod(u_time * 140.0, 512.0);
+                        vec3  jp = vec3(ax * 0.065 - adv_jet, p.y * 0.28, p.z * 0.28);
+                        float jn = fbm3(jp);
+                        float w_rad = exp(-2.0 * r2) * (1.0 - smoothstep(0.75, 1.45, r2));
+                        float w_ax  = pow(1.0 - u_x, 1.25);
+                        float w_gnd = smoothstep(0.0, 0.45, p.z);
+                        float tn = mix(1.24, 0.36, clamp(u_x * 1.02 + 0.28 * sqrt(r2), 0.0, 1.0))
+                                 * (0.84 + 0.30 * jn);
+                        emit += plume_blackbody(tn) * (imp * 1.20 * w_rad * w_ax * w_gnd * (0.76 + 0.44 * jn) * flicker);
+                    }
+                }
+
+                // 3. Towering Billowing Cauliflower Steam / Smoke Ground Cloud
+                //    High-mdot 8-engine H-1 + water-deluge eruption: evolves ~3.5x
+                //    faster and swells to ~8x volume (~2x linear scale in X, Y, Z)
+                //    with violent outward/upward scrolling cauliflower billows!
+                if (tau > 0.04 && fade_out > 0.01) {
+                    float c_grow  = smoothstep(0.04, 0.52, tau);
+                    float c_reach = 22.0 + 78.0 * smoothstep(0.05, 2.3, tau)
+                                         + 34.0 * smoothstep(2.3, 8.5, tau);
+                    float c_width = 14.0 + 32.0 * smoothstep(0.08, 2.8, tau)
+                                         + 10.0 * smoothstep(2.8, 9.0, tau);
+                    float c_ht    = 18.0 + 48.0 * smoothstep(0.08, 2.8, tau)
+                                         + 16.0 * smoothstep(2.8, 9.0, tau);
+
+                    // High-velocity outward-and-upward scrolling cauliflower billows
+                    float adv_c = mod(u_time * 42.0, 512.0);
+                    float adv_z = mod(u_time * 18.0, 512.0);
+                    vec3  cp = vec3(p.x * 0.088 - sx * adv_c * 0.088,
+                                    p.y * 0.095,
+                                    p.z * 0.092 - adv_z * 0.092);
+                    float cn1 = fbm3(cp);
+                    float cn2 = fbm3(cp * 2.25 + vec3(7.3, 3.1, 11.7));
+                    float cn3 = fbm3(cp * 4.40 + vec3(19.1, 5.7, 2.3));
+                    float puff = clamp(0.48 * cn1 + 0.34 * cn2 + 0.18 * cn3, 0.0, 1.0);
+
+                    // (a) Massive dual +/-X deflector rolling cauliflower towers curling skyward
+                    float lobe_x   = clamp((ax - 4.0) / max(8.0, c_reach), 0.0, 1.0);
+                    float lobe_z0  = 4.2 + c_ht * 0.45 * pow(lobe_x + 0.05, 0.78);
+                    float lobe_rz  = (6.5 + c_ht * 0.44 * pow(lobe_x + 0.10, 0.68)) * (0.70 + 0.60 * puff);
+                    float lobe_ry  = (7.5 + c_width * pow(lobe_x + 0.08, 0.74)) * (0.70 + 0.60 * puff);
+                    float ey       = ay / lobe_ry;
+                    float ez       = (p.z - lobe_z0) / lobe_rz;
+                    float ex_env   = smoothstep(2.8, 10.5, ax) * (1.0 - smoothstep(0.52, 0.98, lobe_x));
+                    float d_lobe   = exp(-2.05 * (ey * ey + ez * ez)) * ex_env;
+
+                    // (b) Dense pedestal-deck billowing collar (hugs the pad base & lower skirt,
+                    //     kept clear of the upper rocket body so the vehicle rises sharply out!)
+                    float col_vis  = smoothstep(0.22, 0.85, tau);
+                    float col_r    = (11.0 + 21.0 * smoothstep(0.25, 2.8, tau)
+                                           +  7.0 * smoothstep(2.8, 9.0, tau)) * (0.74 + 0.52 * puff);
+                    float col_zmax = 12.0 + 18.0 * smoothstep(0.25, 3.0, tau)
+                                          +  6.0 * smoothstep(3.0, 9.5, tau);
+                    float nr_col   = rxy / col_r;
+                    float nz_col   = (p.z - col_zmax * 0.38) / (col_zmax * 0.48);
+                    float d_collar = col_vis * exp(-2.25 * (nr_col * nr_col + nz_col * nz_col));
+
+                    // Supersonic exhaust column blasts a clean central channel above the deck
+                    float rkt_clear = 1.0 - (1.0 - smoothstep(5.5, 13.0, rxy)) * smoothstep(9.0, 20.0, p.z);
+
+                    // Smooth fade before AABB boundaries so box edges are NEVER visible
+                    vec3  edge_d   = min(p - u_box_min, u_box_max - p);
+                    float box_fade = smoothstep(0.0, 8.0, min(edge_d.x, edge_d.y))
+                                   * smoothstep(0.0, 9.0, u_box_max.z - p.z)
+                                   * smoothstep(0.0, 0.70, p.z);
+
+                    float env_d   = max(d_lobe, d_collar) * rkt_clear * box_fade;
+                    // Crisp billowing cauliflower threshold (sculpted dense clouds, not soft fog!)
+                    float cloud_d = env_d * smoothstep(0.35, 0.63, puff) * 2.15 * c_grow * fade_out;
+
+                    if (cloud_d > 0.004) {
+                        // High-contrast sunlit creamy-white cumulus tops + deep slate-blue crevices
+                        vec3 approx_n = normalize(vec3(p.x * 0.020, p.y * 0.032, 0.45 + 1.35 * (puff - 0.50)));
+                        float sun_k = clamp(0.28 + 0.72 * dot(approx_n, u_sun_body), 0.0, 1.0) * (0.38 + 0.62 * u_sun_vis);
+                        float h_top = clamp(p.z / max(12.0, c_ht * 0.85), 0.0, 1.0);
+                        vec3 shadow_col = vec3(0.26, 0.30, 0.42);
+                        vec3 sunlit_col = mix(vec3(0.93, 0.88, 0.80), vec3(0.99, 0.98, 0.96), h_top);
+                        vec3 steam_col  = mix(shadow_col, sunlit_col, clamp(sun_k * 0.85 + 0.22 * h_top, 0.0, 1.0));
+
+                        // Rich warm fiery orange-amber underlighting deep inside the trench & base
+                        float d_core = length(vec3(max(0.0, ax - 18.0), ay, max(0.0, p.z - 4.0)));
+                        float d_rkt  = length(vec3(p.x, p.y, p.z - (u_pad_h + 6.5)));
+                        float fire_ill = imp / (1.0 + (d_core * d_core) / 460.0)
+                                       + u_pad_th * 0.70 / (1.0 + (d_rkt * d_rkt) / 380.0);
+                        fire_ill = clamp(fire_ill, 0.0, 1.0);
+                        vec3 fire_tint = mix(vec3(0.96, 0.35, 0.07), vec3(1.00, 0.68, 0.24),
+                                             clamp(fire_ill * 1.15, 0.0, 1.0));
+
+                        float s_cloud = cloud_d * 0.30;
+                        sigma += s_cloud;
+                        scat  += mix(steam_col, fire_tint, clamp(fire_ill * 0.74, 0.0, 0.86));
+                        if (fire_ill > 0.08) {
+                            emit += fire_tint * (fire_ill * cloud_d * 0.12 * flicker);
+                        }
+                    }
+                }
+            }
         }
 
         // Front-to-back radiative transfer integration (premultiplied alpha)
@@ -1301,6 +1466,11 @@ struct SibPlume::Impl {
     GLint loc_les_dt     = -1;
     GLint loc_aps_m1     = -1;
     GLint loc_aps_m3     = -1;
+    GLint loc_h1_dclip   = -1;
+    GLint loc_pad_th     = -1;
+    GLint loc_pad_deluge = -1;
+    GLint loc_pad_h      = -1;
+    GLint loc_pad_tau    = -1;
     GLint loc_pass_mode  = -1;
 
     bool begin_raymarch(int vp_x, int vp_y, int vp_w, int vp_h,
@@ -1434,9 +1604,14 @@ void SibPlume::init() {
     m_impl->loc_j2_pu     = g.get_uniform_loc(p, "u_j2_pu");
     m_impl->loc_les_th    = g.get_uniform_loc(p, "u_les_th");
     m_impl->loc_les_dt    = g.get_uniform_loc(p, "u_les_dt");
-    m_impl->loc_aps_m1    = g.get_uniform_loc(p, "u_aps_m1");
-    m_impl->loc_aps_m3    = g.get_uniform_loc(p, "u_aps_m3");
-    m_impl->loc_pass_mode = g.get_uniform_loc(p, "u_pass_mode");
+    m_impl->loc_aps_m1     = g.get_uniform_loc(p, "u_aps_m1");
+    m_impl->loc_aps_m3     = g.get_uniform_loc(p, "u_aps_m3");
+    m_impl->loc_h1_dclip   = g.get_uniform_loc(p, "u_h1_dclip");
+    m_impl->loc_pad_th     = g.get_uniform_loc(p, "u_pad_th");
+    m_impl->loc_pad_deluge = g.get_uniform_loc(p, "u_pad_deluge");
+    m_impl->loc_pad_h      = g.get_uniform_loc(p, "u_pad_h");
+    m_impl->loc_pad_tau    = g.get_uniform_loc(p, "u_pad_tau");
+    m_impl->loc_pass_mode  = g.get_uniform_loc(p, "u_pass_mode");
 
     glGenTextures(1, &m_impl->depth_tex);
     glBindTexture(GL_TEXTURE_2D, m_impl->depth_tex);
@@ -1587,6 +1762,10 @@ void SibPlume::render(int vp_x, int vp_y, int vp_w, int vp_h,
     g.uniform1f(m_impl->loc_vent_vis, vent_vis);
     g.uniform1f(m_impl->loc_retro_th, retro_th);
     g.uniform1f(m_impl->loc_retro_dt, static_cast<float>(st.sep_dt_sec));
+    float dclip = (st.h_above_pad_m < 120.0)
+                  ? static_cast<float>(std::max(0.0, st.h_above_pad_m) + 9.2)
+                  : 1e5f;
+    g.uniform1f(m_impl->loc_h1_dclip, dclip);
 
     // Pass 0: Tight bounding box for H-1 plumes, barrel shock, smoke wake, & venting
     if (h1_on || post_meco_vent) {
@@ -1708,6 +1887,49 @@ void SibPlume::render_les(int vp_x, int vp_y, int vp_w, int vp_h,
     const float bmin[3] = { 46.0f,  -7.0f, -12.0f};
     const float bmax[3] = { 66.2f,   7.0f,  12.0f};
     g.uniform1f(m_impl->loc_pass_mode, 4.0f);
+    g.uniform3f(m_impl->loc_box_min, bmin[0], bmin[1], bmin[2]);
+    g.uniform3f(m_impl->loc_box_max, bmax[0], bmax[1], bmax[2]);
+    draw_box_geometry(bmin, bmax);
+
+    m_impl->end_raymarch();
+}
+
+void SibPlume::render_pad_plume(int vp_x, int vp_y, int vp_w, int vp_h,
+                                const PadPlumeState &st) const {
+    if (!m_impl || m_impl->prog == 0 || vp_w <= 2 || vp_h <= 2) return;
+    if (st.met_sec < -5.2 || st.met_sec > 20.5) return;
+
+    const double tau    = std::max(0.0, st.met_sec + 3.0);
+    const double pad_th = st.liftoff
+                          ? 1.0
+                          : smoothstep(-3.0, -1.05, st.met_sec);
+    const double deluge = smoothstep(-5.0, -3.5, st.met_sec)
+                        * (1.0 - smoothstep(10.0, 18.0, st.met_sec));
+    if (deluge < 0.005 && pad_th < 0.005 && tau < 0.05) return;
+
+    if (!m_impl->begin_raymarch(vp_x, vp_y, vp_w, vp_h,
+                                st.cam_pos_ped, st.sun_dir_ped,
+                                st.sun_vis, st.met_sec)) {
+        return;
+    }
+
+    const auto &g = m_impl->gl;
+    g.uniform1f(m_impl->loc_pad_th,     static_cast<float>(pad_th));
+    g.uniform1f(m_impl->loc_pad_deluge, static_cast<float>(deluge));
+    g.uniform1f(m_impl->loc_pad_h,      static_cast<float>(std::max(0.0, st.h_above_pad_m)));
+    g.uniform1f(m_impl->loc_pad_tau,    static_cast<float>(tau));
+
+    // Generous adaptive AABB in LC-34 pedestal coords (~2x linear = 8x volume)
+    float span_x = static_cast<float>(std::min(182.0, 44.0 + 106.0 * smoothstep(0.0, 2.3, tau)
+                                                           +  36.0 * smoothstep(2.3, 8.5, tau)));
+    float span_y = static_cast<float>(std::min(104.0, 28.0 +  58.0 * smoothstep(0.05, 2.8, tau)
+                                                           +  20.0 * smoothstep(2.8, 9.0, tau)));
+    float top_z  = static_cast<float>(std::min(118.0, 38.0 +  62.0 * smoothstep(0.05, 2.8, tau)
+                                                           +  22.0 * smoothstep(2.8, 9.5, tau)));
+    const float bmin[3] = {-span_x, -span_y,  0.0f};
+    const float bmax[3] = { span_x,  span_y, top_z};
+
+    g.uniform1f(m_impl->loc_pass_mode, 6.0f);
     g.uniform3f(m_impl->loc_box_min, bmin[0], bmin[1], bmin[2]);
     g.uniform3f(m_impl->loc_box_max, bmax[0], bmax[1], bmax[2]);
     draw_box_geometry(bmin, bmax);

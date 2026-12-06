@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-06
+
+### Added
+- **Procedural Apollo CM Cabin Ambient Audio Synthesizer** (`CabinAudio` in [`src/audio/CabinAudio.{h,cpp}`](src/audio/CabinAudio.cpp)):
+  - Real-time 44.1 kHz OpenAL ring-buffered streaming synthesizer modeling the undistorted Command Module interior acoustic environment across the full AS-205 ascent and orbital insertion:
+    - Continuous cabin/ECS fans and 400 Hz static-inverter AC power bus hum.
+    - Pad water deluge system starting at `T-5 s` and attenuating rapidly with altitude.
+    - H-1 engine start sequence starting at `T-3 s` (LOX/RP-1 valve clunks, propellant flow rush, turbopump spin-up, staggered ignition thumps, and hold-down release shock).
+    - H-1 8-engine cluster low/mid-frequency rumble, acoustic beating, and shock-cell crackle (calibrated from Apollo 7 spectral/AM analysis, dropping to 4 engines at IECO and off at MECO).
+    - Dynamic-pressure-modulated aerodynamic boundary-layer & transonic Max-Q airflow rumble driven by physical $q = \frac{1}{2}\rho(h)v^2$.
+    - Muffled S-IB retrorockets, S-IVB solid ullage motors, and pyrotechnic separation thumps (staging, ullage jettison, LES jettison).
+    - S-IVB J-2 cryogenic chilldown bleed, smooth vacuum structural hum, PU mixture-ratio shift, and SECO shutdown.
+    - Muffled, low-frequency S-IVB APS hypergolic thruster thuds driven by live 6-bit latched APS telemetry.
+- **Interactive OpenGL CM Cabin Audio Mixer & DSKY Relay Volume Control** (`AudioMixerUI` in [`src/core/audio_mixer_ui.{h,cpp}`](src/core/audio_mixer_ui.cpp), [`src/audio/Sound.{h,cpp}`](src/audio/Sound.cpp), [`src/core/dsky_click.{h,cpp}`](src/core/dsky_click.cpp)):
+  - Toggleable with `'a'`/`'A'` in `dskymatic-studio`, featuring draggable sliders, numeric readouts, live activity LEDs, per-channel `[TEST]` audition buttons, `MUTE`, `STOP TESTS`, `DEFAULTS`, and `LOG VALUES` (printing tuned settings to `stderr`).
+  - Added per-bank OpenAL gain scaling (`dso::Sound::SetGain`, `dsky_click::set_gain`) and a dedicated `DSKY RELAYS` slider with `[TEST]` audition and tuned cabin balance defaults across all 11 channels.
+- **Volumetric LC-34 Liftoff Ground Plume & Pre-Liftoff Ignition** (Pass 6 in [`src/core/sib_plume.{h,cpp}`](src/core/sib_plume.cpp), [`src/core/vehicle_inset.cpp`](src/core/vehicle_inset.cpp)):
+  - Added pre-liftoff water deluge spray curtain (`T-5 s`) and H-1 engine start ignition at `T-3 s` clipped cleanly at the flame deflector deck.
+  - Added dual horizontal flame-deflector fire jets exiting `±X` (SE & NW) of `Deflector_Mesh` and high-volume, rapidly billowing 3-octave sculpted cauliflower steam clouds with sunlit cream-white cumulus tops, cool slate-blue crevice shadows, and warm orange-amber fire underlighting.
+
 ## [1.0.6] - 2026-12-05
 
 ### Added

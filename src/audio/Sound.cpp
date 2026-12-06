@@ -138,6 +138,12 @@ void Sound::Stop() {
   alSourceRewind(m_source);
 }
 
+void Sound::SetGain(float gain) {
+  if (!m_source) return;
+  if (gain < 0.0f) gain = 0.0f;
+  alSourcef(m_source, AL_GAIN, gain);
+}
+
 ALboolean Sound::LoadALData(const std::string &strPath) {
   if (!alcGetCurrentContext() || m_source == 0) return AL_FALSE;
 

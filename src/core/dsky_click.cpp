@@ -34,6 +34,8 @@
 
 #include "flasher.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -126,8 +128,12 @@ bool g_flash_oprerr = false;
 bool g_flash_prev_phase    = false;
 bool g_flash_prev_phase_set = false;
 
-bool g_inited = false;
-bool g_quiet  = false;
+bool  g_inited = false;
+bool  g_quiet  = false;
+float g_gain   = 1.0f;
+
+std::chrono::steady_clock::time_point g_last_click_time{};
+bool g_has_clicked = false;
 
 inline bool update_digit(unsigned short &cache, unsigned short next) {
     if (cache == next) return false;
@@ -158,7 +164,11 @@ void play(int bank) {
     if (!g_inited) return;
     if (g_quiet)   return;
     if (bank < 0 || bank >= BANK_COUNT) return;
-    if (g_clicks[bank]) g_clicks[bank]->Play(false);
+    if (g_clicks[bank]) {
+        g_clicks[bank]->Play(false);
+        g_last_click_time = std::chrono::steady_clock::now();
+        g_has_clicked     = true;
+    }
 #else
     (void)bank;
 #endif
@@ -199,6 +209,7 @@ bool init() {
             // degrade to no-ops.
             return false;
         }
+        g_clicks[i]->SetGain(g_gain);
     }
 
     g_inited = true;
@@ -331,6 +342,36 @@ void on_ch011(unsigned short value) {
 
 void set_quiet(bool quiet) {
     g_quiet = quiet;
+}
+
+void set_gain(float gain) {
+    g_gain = std::max(0.0f, gain);
+#if DSKYMATIC_AUDIO
+    if (!g_inited) return;
+    for (int i = 0; i < BANK_COUNT; ++i) {
+        if (g_clicks[i]) g_clicks[i]->SetGain(g_gain);
+    }
+#endif
+}
+
+void trigger_test() {
+#if DSKYMATIC_AUDIO
+    if (!g_inited) return;
+    if (g_clicks[COMP_ACTY]) {
+        g_clicks[COMP_ACTY]->Play(false);
+        g_last_click_time = std::chrono::steady_clock::now();
+        g_has_clicked     = true;
+    }
+#endif
+}
+
+float activity() {
+    if (!g_has_clicked) return 0.0f;
+    const auto now = std::chrono::steady_clock::now();
+    const float dt = std::chrono::duration<float>(now - g_last_click_time).count();
+    constexpr float kDecaySec = 0.18f;
+    if (dt >= kDecaySec) return 0.0f;
+    return std::max(0.0f, 1.0f - dt / kDecaySec);
 }
 
 void pump_flash() {

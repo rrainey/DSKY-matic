@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(DSKYmatic VERSION 1.0.6 LANGUAGES C CXX)
+project(DSKYmatic VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -45,6 +45,7 @@ if(DSKYMATIC_AUDIO)
         src/audio/Sound.cpp
         src/audio/SoundSource.cpp
         src/audio/SoundManager.cpp
+        src/audio/CabinAudio.cpp
     )
     target_include_directories(dskymatic_audio PUBLIC src/audio ${OPENAL_INCLUDE_DIR})
     target_link_libraries(dskymatic_audio PUBLIC ${OPENAL_LIBRARY})
@@ -66,6 +67,7 @@ add_library(dskymatic_core STATIC
     src/core/map_view.cpp
     src/core/sib_plume.cpp
     src/core/vehicle_inset.cpp
+    src/core/audio_mixer_ui.cpp
 )
 target_compile_definitions(dskymatic_core PUBLIC
     DSKYMATIC_VERSION="${PROJECT_VERSION}"

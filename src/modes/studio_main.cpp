@@ -21,8 +21,12 @@
 #include <agc_engine.h>
 
 #include "map_view.h"
+#include "audio_mixer_ui.h"
 #include "runtime_paths.h"
 #include "tmx_as205_config.h"
+#ifdef DSKYMATIC_AUDIO
+#  include "CabinAudio.h"
+#endif
 
 #ifdef _WIN32
 #  ifndef WIN32_LEAN_AND_MEAN
@@ -70,6 +74,10 @@ static bool                g_show_map = true;
 static dskymatic::MapView  g_map;
 static double              g_last_map_sample_sec = -1.0;
 static bool                g_sib_separated       = false;
+#ifdef DSKYMATIC_AUDIO
+static dso::CabinAudio          g_cabin_audio;
+static dskymatic::AudioMixerUI  g_audio_mixer;
+#endif
 
 // Apollo 7 mission patch (NASA photo S68-26668, background removed).
 // Drawn as a textured quad in the top-right of the scene — a region
@@ -469,8 +477,9 @@ static void display() {
     }
 
     // Overlay the stylized launch map on the StatusWindow rect when the
-    // map toggle is on.  MapView saves+restores GL state around itself.
-    if (g_show_map && g_status_window && g_lv) {
+    // map toggle is on, and keep propulsion timers & CabinAudio running
+    // continuously even when the map is toggled off.
+    if (g_status_window && g_lv) {
         // Compute the StatusWindow rect in scene-ortho coords from its
         // vertex box + Location.
         float min_x = 1e30f, min_y = 1e30f, max_x = -1e30f, max_y = -1e30f;
@@ -658,13 +667,59 @@ static void display() {
             for (int k = 0; k < 3; ++k) vst.pad_pos_eci_m[k] = o->OUT22[3 + k];
         }
 
-        g_map.render(rx, ry, rw, rh,
-                     g_scene->width, g_scene->height,
-                     t_sim,
-                     vlat, vlon, valt,
-                     alt_display, vmag,
-                     y, mo, d, h, mi, se,
-                     &vst);
+        if (g_show_map) {
+            g_map.render(rx, ry, rw, rh,
+                         g_scene->width, g_scene->height,
+                         t_sim,
+                         vlat, vlon, valt,
+                         alt_display, vmag,
+                         y, mo, d, h, mi, se,
+                         &vst);
+        }
+
+#ifdef DSKYMATIC_AUDIO
+        {
+            dso::CabinAudioSimState ast;
+            ast.met_sec            = t_sim - t_lo;
+            ast.altitude_m         = valt;
+            ast.airspeed_mps       = vst.airspeed_mps;
+            ast.liftoff            = vst.liftoff;
+            ast.ieco               = vst.ieco;
+            ast.oeco               = vst.oeco;
+            ast.stage_sep          = vst.stage_sep;
+            ast.ullage_start       = ull_start;
+            ast.ullage_jettison    = ull_jett;
+            ast.les_jettison       = les_jett;
+            ast.sivb_ign           = vst.sivb_ign;
+            ast.sivb_cutoff        = vst.sivb_cutoff;
+            ast.ieco_dt_sec        = vst.ieco_dt_sec;
+            ast.oeco_dt_sec        = vst.oeco_dt_sec;
+            ast.sep_dt_sec         = vst.sep_dt_sec;
+            ast.ullage_dt_sec      = vst.ullage_dt_sec;
+            ast.sivb_ign_dt_sec    = vst.sivb_ign_dt_sec;
+            ast.sivb_cutoff_dt_sec = vst.sivb_cutoff_dt_sec;
+            ast.aps_mask            = vtel.aps_latched_mask;
+            ast.dsky_relay_activity = dsky_click::activity();
+            g_cabin_audio.update(ast);
+
+            const float relay_g = g_cabin_audio.is_muted()
+                ? 0.0f
+                : g_cabin_audio.gains()[dso::CabinChannel::DskyRelays]
+                  * g_cabin_audio.gains()[dso::CabinChannel::Master];
+            dsky_click::set_gain(relay_g);
+
+            if (g_audio_mixer.visible()) {
+                GLint vp[4];
+                glGetIntegerv(GL_VIEWPORT, vp);
+                const int m_px_x = vp[0] + static_cast<int>((rx / static_cast<float>(g_scene->width))  * vp[2]);
+                const int m_px_y = vp[1] + static_cast<int>((ry / static_cast<float>(g_scene->height)) * vp[3]);
+                const int m_px_w = static_cast<int>((rw / static_cast<float>(g_scene->width))  * vp[2]);
+                const int m_px_h = static_cast<int>((rh / static_cast<float>(g_scene->height)) * vp[3]);
+                g_audio_mixer.render(m_px_x, m_px_y, m_px_w, m_px_h,
+                                     g_win_w, g_win_h, ast.met_sec, g_cabin_audio);
+            }
+        }
+#endif
     }
 
     glutSwapBuffers();
@@ -858,6 +913,12 @@ static const KeyBinding *find_binding(const std::string &name) {
 static panel::SceneNode *g_hit_down = nullptr;
 
 static void mouse(int button, int state, int mx, int my) {
+#ifdef DSKYMATIC_AUDIO
+    if (g_audio_mixer.on_mouse(button, state, mx, my, g_cabin_audio)) {
+        glutPostRedisplay();
+        return;
+    }
+#endif
     if (button != GLUT_LEFT_BUTTON) return;
     if (!g_scene) return;
 
@@ -901,6 +962,16 @@ static void mouse(int button, int state, int mx, int my) {
     }
 }
 
+static void motion(int mx, int my) {
+#ifdef DSKYMATIC_AUDIO
+    if (g_audio_mixer.on_motion(mx, my, g_cabin_audio)) {
+        glutPostRedisplay();
+    }
+#else
+    (void)mx; (void)my;
+#endif
+}
+
 static void key(unsigned char c, int, int) {
     if (c == 27 || c == 'q' || c == 'Q') std::exit(0);
     if (c == 's' || c == 'S') { panel::g_render_spheres_only = !panel::g_render_spheres_only; }
@@ -914,6 +985,12 @@ static void key(unsigned char c, int, int) {
                      g_map.views_swapped() ? "vehicle" : "earth",
                      g_map.views_swapped() ? "earth"   : "vehicle");
     }
+#ifdef DSKYMATIC_AUDIO
+    if (c == 'a' || c == 'A') {
+        g_audio_mixer.toggle();
+        std::fprintf(stderr, "cabin-audio-mixer: %s\n", g_audio_mixer.visible() ? "open" : "closed");
+    }
+#endif
 }
 
 static void print_usage(const char *argv0) {
@@ -1180,6 +1257,11 @@ int main(int argc, char **argv) {
         }
     }
     g_map.init_vehicle_model(model_dir);
+#ifdef DSKYMATIC_AUDIO
+    g_cabin_audio.init();
+    dsky_click::set_gain(g_cabin_audio.gains()[dso::CabinChannel::DskyRelays]
+                       * g_cabin_audio.gains()[dso::CabinChannel::Master]);
+#endif
 
     // Resume from a saved-state file, if requested.  The bridge has
     // already been constructed (ROM loaded, erasable patches applied);
@@ -1249,6 +1331,7 @@ int main(int argc, char **argv) {
     glutReshapeFunc(reshape);
     glutKeyboardFunc(key);
     glutMouseFunc(mouse);
+    glutMotionFunc(motion);
     glutIdleFunc(idle);
     glutMainLoop();
     return 0;

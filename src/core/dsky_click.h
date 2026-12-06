@@ -66,4 +66,15 @@ void pump_flash();
  *  firing a burst of spurious UNSET→saved-value clicks. */
 void set_quiet(bool quiet);
 
+/** Set linear playback gain [0..1+] on all DSKY relay click sources.
+ *  Safe to call before init() (cached and applied once sources load). */
+void set_gain(float gain);
+
+/** Play a single representative relay click at the current gain for
+ *  interactive audio-mixer auditioning. */
+void trigger_test();
+
+/** Recent click activity in [0..1] (decays over ~0.18 s) for UI LEDs. */
+float activity();
+
 } // namespace dsky_click

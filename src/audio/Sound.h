@@ -31,6 +31,11 @@ class Sound {
    */
   void Stop();
 
+  /**
+   * Set OpenAL playback gain on this sound's source (>= 0.0, 1.0 = unity).
+   */
+  void SetGain(float gain);
+
  protected:
   /**
    * Buffer holding sound data

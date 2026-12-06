@@ -42,6 +42,7 @@ struct SibPlumeState {
     double met_sec        = 0.0;
     double altitude_m     = 0.0;
     double airspeed_mps   = 0.0;
+    double h_above_pad_m  = 1e6;   // vertical rise above LC-34 hold-down plane [m]
 
     bool   liftoff        = false;
     bool   ieco           = false;
@@ -57,6 +58,18 @@ struct SibPlumeState {
     // (meters / unit vector).
     double cam_pos_body[3] = {0.0, 190.0, 0.0};
     double sun_dir_body[3] = {1.0, 0.0, 0.0};
+    float  sun_vis         = 1.0f;
+};
+
+struct PadPlumeState {
+    double met_sec         = -30.0;
+    double h_above_pad_m   = 0.0;   // S-IB rise above hold-down plane [m]
+    bool   liftoff         = false;
+
+    // Camera position and sun direction expressed in LC-34 pedestal coords
+    // (meters / unit vector; Z=0 is ground, +/-X are SE/NW deflector exits).
+    double cam_pos_ped[3]  = {0.0, 190.0, 30.0};
+    double sun_dir_ped[3]  = {1.0, 0.0, 0.5};
     float  sun_vis         = 1.0f;
 };
 
@@ -138,6 +151,12 @@ public:
      *  (caller must have departing LES ModelView matrix active). */
     void render_les(int vp_x, int vp_y, int vp_w, int vp_h,
                     const LesPlumeState &st) const;
+
+    /** Render LC-34 launch pad water deluge mist, flame-deflector exhaust
+     *  jets (+/-X = SE/NW), and billowing sunlit/fire-lit ground steam cloud
+     *  (caller must have LC-34 pedestal ModelView matrix M_ped active). */
+    void render_pad_plume(int vp_x, int vp_y, int vp_w, int vp_h,
+                          const PadPlumeState &st) const;
 
 private:
     struct Impl;

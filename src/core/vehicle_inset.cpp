@@ -964,12 +964,56 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
         }
     }
 
+    // Precompute LC-34 pedestal transform & vertical rise above hold-down plane
+    // so both pre-liftoff H-1 ignition (T-3 s), bounce lighting, and Pass 6
+    // LC-34 flame-deflector / water-deluge steam share the exact pad frame.
+    bool   ped_visible   = false;
+    double h_above_pad_m = st.liftoff ? 1e6 : 0.0;
+    Mat3   R_ped{};
+    V3     t_ped{0.0, 0.0, 0.0};
+    double M_ped[16];
+    if (m_impl->pedestal.valid() && (!st.liftoff || met_sec <= kPedestalMaxMet_sec)) {
+        V3 r_pad_eci{st.pad_pos_eci_m[0], st.pad_pos_eci_m[1], st.pad_pos_eci_m[2]};
+        if (length(r_pad_eci) < 1e5 && !st.liftoff) {
+            r_pad_eci = r_eci;
+        }
+        if (length(r_pad_eci) > 1e5) {
+            const V3 pad_up = normalize({
+                r_pad_eci.x,
+                r_pad_eci.y,
+                r_pad_eci.z * kWgs84A2OverB2
+            });
+            V3 pad_east = cross({0.0, 0.0, 1.0}, r_pad_eci);
+            if (length(pad_east) < 1e-3) pad_east = {0.0, 1.0, 0.0};
+            pad_east = normalize(pad_east);
+            const V3 pad_north = cross(pad_up, pad_east);
+
+            const double cy = std::cos(kPedestalYawCCW_deg * kDegToRad);
+            const double sy = std::sin(kPedestalYawCCW_deg * kDegToRad);
+            R_ped = {
+                pad_east * cy + pad_north * sy,
+                pad_east * (-sy) + pad_north * cy,
+                pad_up
+            };
+
+            const V3 p_cg_render     = R_upper.mul({kLiftoffCgObjX - kSivbCenterObjX, 0.0, 0.0});
+            const V3 p_pad_cg_render = p_cg_render + (r_pad_eci - r_eci);
+            const double cg_to_base  = (kLiftoffCgObjX - kSibHoldDownObjX)
+                                     + m_impl->pedestal_height_m;
+            t_ped = p_pad_cg_render - pad_up * cg_to_base;
+            make_gl_matrix(R_ped, t_ped, M_ped);
+            ped_visible = true;
+            h_above_pad_m = st.liftoff ? std::max(0.0, dot(r_eci - r_pad_eci, pad_up)) : 0.0;
+        }
+    }
+
     // Prepare S-IB plume state (transforming camera & sun into S-IB body coords)
     SibPlumeState plume_st;
-    plume_st.met_sec      = met_sec;
-    plume_st.altitude_m   = st.altitude_m;
-    plume_st.airspeed_mps = st.airspeed_mps;
-    plume_st.liftoff      = st.liftoff;
+    plume_st.met_sec       = met_sec;
+    plume_st.altitude_m    = st.altitude_m;
+    plume_st.airspeed_mps  = st.airspeed_mps;
+    plume_st.h_above_pad_m = h_above_pad_m;
+    plume_st.liftoff       = st.liftoff;
     plume_st.ieco         = st.ieco;
     plume_st.oeco         = st.oeco;
     plume_st.stage_sep    = st.stage_sep;
@@ -1173,57 +1217,41 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
         }
     }
 
-    // 4d. Static LC-34 launch pedestal: Earth-fixed at the pad, oriented with
-    //     +Z along local geodetic up and rotated 50 deg CCW.  Cleared from the
-    //     camera view well before MET 20 s, so omitted thereafter.
-    if (m_impl->pedestal.valid() && (!st.liftoff || met_sec <= kPedestalMaxMet_sec)) {
-        V3 r_pad_eci{st.pad_pos_eci_m[0], st.pad_pos_eci_m[1], st.pad_pos_eci_m[2]};
-        if (length(r_pad_eci) < 1e5 && !st.liftoff) {
-            r_pad_eci = r_eci;
-        }
-        if (length(r_pad_eci) > 1e5) {
-            // Geodetic local ENU frame at the rotating pad ECI position.
-            const V3 pad_up = normalize({
-                r_pad_eci.x,
-                r_pad_eci.y,
-                r_pad_eci.z * kWgs84A2OverB2
-            });
-            V3 pad_east = cross({0.0, 0.0, 1.0}, r_pad_eci);
-            if (length(pad_east) < 1e-3) pad_east = {0.0, 1.0, 0.0};
-            pad_east = normalize(pad_east);
-            const V3 pad_north = cross(pad_up, pad_east);
-
-            // Rotate pedestal 50 deg counterclockwise about +Z (pad_up).
-            const double cy = std::cos(kPedestalYawCCW_deg * kDegToRad);
-            const double sy = std::sin(kPedestalYawCCW_deg * kDegToRad);
-            const Mat3 R_ped{
-                pad_east * cy + pad_north * sy,
-                pad_east * (-sy) + pad_north * cy,
-                pad_up
-            };
-
-            // Place pedestal base directly beneath the S-IB hold-down plane on
-            // the pad; post-liftoff, r_pad_eci - r_eci tracks Earth-fixed pad
-            // recession relative to the ascending vehicle CG.
-            const V3 p_cg_render     = R_upper.mul({kLiftoffCgObjX - kSivbCenterObjX, 0.0, 0.0});
-            const V3 p_pad_cg_render = p_cg_render + (r_pad_eci - r_eci);
-            const double cg_to_base  = (kLiftoffCgObjX - kSibHoldDownObjX)
-                                     + m_impl->pedestal_height_m;
-            const V3 t_ped           = p_pad_cg_render - pad_up * cg_to_base;
-
-            double M_ped[16];
-            make_gl_matrix(R_ped, t_ped, M_ped);
-            glPushMatrix();
-            glMultMatrixd(M_ped);
-            m_impl->draw_assembly(m_impl->pedestal, m_impl->pedestal_materials);
-            glPopMatrix();
-        }
+    // 4d. Static LC-34 launch pedestal: Earth-fixed at the pad.  Cleared from
+    //     the camera view well before MET 20 s, so omitted thereafter.
+    if (ped_visible) {
+        glPushMatrix();
+        glMultMatrixd(M_ped);
+        m_impl->draw_assembly(m_impl->pedestal, m_impl->pedestal_materials);
+        glPopMatrix();
     }
 
-    // 4e. Volumetric raymarched propulsion plumes, venting, retrorockets,
-    //     S-IVB ullage & J-2, and LES Tower Jettison Motor.
-    //     Rendered after all opaque geometry so the shader clips cleanly
-    //     against the inset depth buffer in each stage's exact 6-DoF frame.
+    // 4e. Volumetric raymarched LC-34 flame-deflector & water-deluge ground
+    //     cloud, propulsion plumes, venting, retrorockets, S-IVB ullage/J-2/APS,
+    //     and LES Tower Jettison Motor.  Rendered after all opaque geometry so
+    //     the shader clips cleanly against the inset depth buffer; pad cloud
+    //     renders before the H-1 plume so the blazing supersonic exhaust pillar
+    //     punches cleanly out of the steam cloud during liftoff.
+    if (ped_visible && met_sec >= -5.2 && met_sec <= kPedestalMaxMet_sec) {
+        PadPlumeState pad_st;
+        pad_st.met_sec       = met_sec;
+        pad_st.h_above_pad_m = h_above_pad_m;
+        pad_st.liftoff       = st.liftoff;
+        pad_st.sun_vis       = sun_vis;
+        V3 cam_rel_p = cam_pos - t_ped;
+        pad_st.cam_pos_ped[0] = dot(R_ped.col0, cam_rel_p);
+        pad_st.cam_pos_ped[1] = dot(R_ped.col1, cam_rel_p);
+        pad_st.cam_pos_ped[2] = dot(R_ped.col2, cam_rel_p);
+        pad_st.sun_dir_ped[0] = dot(R_ped.col0, sun_eci);
+        pad_st.sun_dir_ped[1] = dot(R_ped.col1, sun_eci);
+        pad_st.sun_dir_ped[2] = dot(R_ped.col2, sun_eci);
+
+        glPushMatrix();
+        glMultMatrixd(M_ped);
+        m_impl->sib_plume.render_pad_plume(vp_x, vp_y, vp_w, vp_h, pad_st);
+        glPopMatrix();
+    }
+
     if (sib_visible) {
         glPushMatrix();
         glMultMatrixd(M_sib_active);
