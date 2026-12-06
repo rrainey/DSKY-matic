@@ -44,13 +44,13 @@ public:
      *  per-file errors on failure. */
     bool init(const std::string &data_dir);
 
-    /** Load the 3D Saturn IB vehicle model for the lower-right inset.
+    /** Load the 3D Saturn IB vehicle model for the visual view.
      *  Must be called with an active OpenGL context.  Non-fatal if not
-     *  called or if loading fails (the inset is simply omitted). */
+     *  called or if loading fails (the visual view is simply omitted). */
     bool init_vehicle_model(const std::string &model_dir);
 
-    /** Swap the Earth map view and the 3D vehicle view between the full
-     *  overview canvas and the lower-right inset (preserving MET, altitude,
+    /** Swap the Earth map view and the 3D visual view between the full
+     *  overview canvas and the inset (preserving MET, altitude,
      *  velocity, and timeline overlays in their fixed positions). */
     void set_views_swapped(bool swapped);
     void toggle_views_swapped();

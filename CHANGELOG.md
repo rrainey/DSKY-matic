@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-06
+
+### Changed
+- **Unified 3-Way Overview Panel View Cycling (`V`)** ([`src/modes/studio_main.cpp`](src/modes/studio_main.cpp), [`src/core/map_view.h`](src/core/map_view.h)):
+  - Pressing `'v'`/`'V'` now cycles the main right-hand panel through **`map`** (Earth map main, 3D **visual** view in the inset) → **`visual`** (3D **visual** view main, Earth map in the inset) → **`downlink`** (decoded Colossus 249 AGC downlink telemetry with no inset displayed) → **`map`**.
+  - Removed the separate `'d'`/`'D'` toggle key.
+  - Updated user-facing terminology to refer to the 3D launch vehicle view as the **visual view**.
+
+### Added
+- **`--view [map|visual|downlink]` CLI Option** in `dskymatic-studio` to select the starting overview panel view (case-insensitive, defaults to `map`).
+- **Illustrated `dskymatic-studio.md` Guide**: Added full main-window and isolated `map`, `visual` (at S-IB/S-IVB staging), and `downlink` screenshots under `images/` and documented the new 3-way `V` view cycle and `--view` option.
+
 ## [1.1.0] - 2026-12-06
 
 ### Added

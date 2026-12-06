@@ -4,14 +4,18 @@
 
 `dskymatic-studio` is an engineering-grade, real-time, human-in-the-loop desktop simulation of the **Apollo 7 (AS-205)** Saturn IB launch from Launch Complex 34 at Kennedy Space Center on October 11, 1968.
 
+![dskymatic-studio main window at Apollo 7 liftoff (T+00:00:03)](images/studio-main-window.png)
+*`dskymatic-studio` main window three seconds after liftoff (`T+00:00:03`): live 3-axis FDAI, interactive Block II DSKY running Colossus 249 (`P11` / `V06 N62`), ISS telemetry, Apollo 7 mission patch, and the default Earth map view with the 3D visual inset.*
+
 - **Authentic Apollo Guidance Computer (AGC) & Inertial Subsystem (ISS):** Runs Ron Burkey's `yaAGC` emulator executing the actual **Colossus 249** Command Module flight software ROM. Both the AGC and the ISS (gimbaled IMU platform, PIPA accelerometers, CDU pulse accumulators, alignment, and drift physics) are fully functional and interactive.
 - **Mission-Accurate Saturn Instrument Unit (IU) & Vehicle Plant:** The Saturn IB 6-DOF vehicle dynamics and Launch Vehicle Digital Computer (LVDC) follow the actual Apollo 7 (AS-205) mission presets (`NASA TM-X-62831` — 72° flight azimuth, KSC LC-34 launch site, S-IB/S-IVB propulsion, staging sequencer, and closed-loop Iterative Guidance Mode).
 - **Command Module Cockpit Instruments:**
   - Interactive Block II **DSKY** (Display & Keyboard) with live electroluminescent registers, caution/status lamps, clickable pushbuttons, and per-bank mechanical relay clicks.
   - Live 3-axis **FDAI (8-ball)** attitude indicator driven by the ISS, complete with attitude-error needles and body-rate indicators.
-- **3D Launch Visuals & Earth Ground Track:**
-  - Stylized 3D Earth view with live ground track, Mission Elapsed Time (MET), altitude, velocity, and an event-marked ascent timeline.
-  - Full-color 3D Saturn IB / LC-34 launch vehicle view with date/time-accurate solar lighting, altitude-dependent sky backdrop, LC-34 pedestal and high-volume flame-deflector liftoff ground plume, and physically modeled volumetric plumes for every propulsion stage (8× H-1 engines, S-IB retrorockets, 3× detachable S-IVB solid ullage motors, cryogenic J-2 engine, Launch Escape System Tower Jettison Motor, and 6× S-IVB APS hypergolic thrusters).
+- **3D Visual View & Earth Map View:**
+  - **Map view:** Stylized 3D Earth with live ground track, Mission Elapsed Time (MET), altitude, velocity, and an event-marked ascent timeline.
+  - **Visual view:** Full-color 3D Saturn IB / LC-34 launch vehicle view with date/time-accurate solar lighting, altitude-dependent sky backdrop, LC-34 pedestal and high-volume flame-deflector liftoff ground plume, and physically modeled volumetric plumes for every propulsion stage (8× H-1 engines, S-IB retrorockets, 3× detachable S-IVB solid ullage motors, cryogenic J-2 engine, Launch Escape System Tower Jettison Motor, and 6× S-IVB APS hypergolic thrusters).
+  - **Downlink view:** Live decoded Colossus 249 AGC telemetry stream.
 - **Procedural Command Module Cabin Audio:** Real-time 44.1 kHz OpenAL synthesis modeling the undistorted CM interior soundscape (ECS fans, 400 Hz static inverter, pad water deluge, H-1 start sequence and 8-engine cluster rumble, dynamic-pressure Max-Q airflow, retrorockets/ullage/pyros, J-2 burn, muffled APS thruster pulses, and balanced DSKY relay clicks), complete with an interactive on-screen mixer.
 
 ---
@@ -54,7 +58,7 @@ You can pin a specific release tag or choose a custom directory:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/rrainey/DSKY-matic/master/scripts/install-linux.sh | \
-  bash -s -- --version v1.1.0 --dir "$HOME/dskymatic-studio"
+  bash -s -- --version v1.1.1 --dir "$HOME/dskymatic-studio"
 ```
 
 Then run (quick start at T-30 s):
@@ -80,6 +84,7 @@ dskymatic-studio --resume
 
 | Option | Description |
 | :--- | :--- |
+| `--view MODE` | Select the starting view in the main right-hand panel: `map` (default — Earth map in main panel, 3D visual view in the inset), `visual` (3D visual view in main panel, Earth map in the inset), or `downlink` (AGC downlink data view with no inset). |
 | `--resume [FILE]` | Load a saved simulation state and skip the 4.5-minute ISS warmup/alignment sequence. Defaults to `data/saved-state` (resumes at **T-30 s** in AGC program `P02`). |
 | `--save-state-time SEC` | Automatically save full AGC/IMU/vehicle state at the first CDU-idle tick on or after `SEC` simulation seconds and exit cleanly. |
 | `--font-scale N` | Additional scale multiplier for downlink/debug telemetry text (default `1.0`). |
@@ -94,14 +99,35 @@ All keyboard commands are **case-insensitive** and work while the `dskymatic-stu
 
 | Key | Action |
 | :---: | :--- |
-| **`V`** | **Swap Views** — Swaps the **3D Earth ground-track view** and the **3D Saturn IB vehicle view** between the large main viewport and the upper-right inset, while keeping MET, Altitude, Velocity, and the launch timeline bar in their fixed positions. Press `V` again to swap back. |
+| **`V`** | **Cycle Views (`map` → `visual` → `downlink`)** — Cycles the main right-hand panel between the **map view** (Earth ground track main, 3D visual view in the inset), the **visual view** (3D Saturn IB / LC-34 main, Earth map in the inset), and the **downlink view** (decoded AGC telemetry, with no inset displayed). MET, Altitude, Velocity, and the launch timeline bar stay in their fixed positions when switching between `map` and `visual`. |
 | **`A`** | **Toggle CM Cabin Audio Mixer** — Opens or closes the interactive OpenGL audio mixer overlay over the right-hand panel. Drag sliders to tune **Master Gain**, all 9 procedural cabin sound channels, and **DSKY Relays** volume in real time; watch live green activity LEDs; click **`TEST`** on flight-phase or transient channels to audition them on demand; or use **`MUTE`**, **`STOP TESTS`**, **`DEFAULTS`**, and **`LOG VALUES`** (prints the current gain values to `stderr`). |
-| **`D`** | **Toggle Map / Downlink View** — Hides or restores the Earth map and 3D vehicle overlay to reveal the raw AGC decoded downlink telemetry window underneath. |
 | **`Q`** / **`Esc`** | **Quit** — Exits `dskymatic-studio`. |
 
 ### Interacting with the DSKY
 
 Every pushbutton on the on-screen DSKY (`VERB`, `NOUN`, `0–9`, `+`, `-`, `CLR`, `PRO`, `KEY REL`, `ENTR`, `RSET`) is clickable with the left mouse button and wired directly to the live Colossus 249 AGC. You can monitor or command standard Apollo 7 displays at any time during the flight (for example, `V16 N62 ENTR` to continuously monitor velocity, altitude rate, and altitude, or `V16 N20 ENTR` for IMU gimbal angles).
+
+### Overview Panel Views (`V` Key / `--view`)
+
+Pressing **`V`** cycles the large right-hand panel through three views (or select any starting view with `--view map`, `--view visual`, or `--view downlink`):
+
+#### 1. Map View (`--view map`, default)
+
+Displays the 3D Earth horizon, coastlines, ground-track trajectory, MET, altitude, velocity, and mission timeline bar, with the 3D **visual view** shown in the inset.
+
+![Map view at liftoff with 3D visual inset](images/studio-view-map.png)
+
+#### 2. Visual View (`--view visual`)
+
+Brings the full-color 3D Saturn IB / LC-34 launch vehicle simulation into the main panel while moving the Earth **map view** into the inset. Shown below at **S-IB / S-IVB staging (`T+00:02:26`)** with S-IB retrorockets and S-IVB solid ullage motors firing as the ground track arcs over the Atlantic:
+
+![Visual view at S-IB/S-IVB staging (T+00:02:26) with Earth map inset](images/studio-view-visual.png)
+
+#### 3. Downlink View (`--view downlink`)
+
+Displays the live decoded Colossus 249 AGC downlink telemetry stream (no inset panel is shown in downlink mode).
+
+![Downlink view showing live decoded Colossus 249 AGC telemetry](images/studio-view-downlink.png)
 
 ---
 

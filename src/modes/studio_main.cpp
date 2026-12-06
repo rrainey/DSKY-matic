@@ -44,6 +44,7 @@
 #  define GL_MULTISAMPLE 0x809D
 #endif
 
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -68,12 +69,34 @@ static bool   g_save_force      = false;      // ignore CDU-idle gate (testing)
 static std::string g_save_resume_file;
 static std::chrono::steady_clock::time_point g_save_last_defer_log;
 
-// Map-view mode: when true, the StatusWindow draws the stylized launch
-// map (Earth + trajectory) instead of the downlink text.  Toggled by 'v'.
-static bool                g_show_map = true;
+// Overview panel view mode, cycled by 'v'/'V' and selectable via
+// `--view [map|visual|downlink]`:
+//   Map      — main panel: Earth map view,  inset: 3D visual view
+//   Visual   — main panel: 3D visual view,  inset: Earth map view
+//   Downlink — main panel: AGC downlink data view (no inset displayed)
+enum class StudioView { Map = 0, Visual = 1, Downlink = 2 };
+static StudioView          g_view = StudioView::Map;
 static dskymatic::MapView  g_map;
 static double              g_last_map_sample_sec = -1.0;
 static bool                g_sib_separated       = false;
+
+static void apply_studio_view(StudioView v, bool log = true) {
+    g_view = v;
+    g_map.set_views_swapped(v == StudioView::Visual);
+    if (log) {
+        switch (v) {
+            case StudioView::Map:
+                std::fprintf(stderr, "view: main=map inset=visual\n");
+                break;
+            case StudioView::Visual:
+                std::fprintf(stderr, "view: main=visual inset=map\n");
+                break;
+            case StudioView::Downlink:
+                std::fprintf(stderr, "view: main=downlink inset=none\n");
+                break;
+        }
+    }
+}
 #ifdef DSKYMATIC_AUDIO
 static dso::CabinAudio          g_cabin_audio;
 static dskymatic::AudioMixerUI  g_audio_mixer;
@@ -667,7 +690,7 @@ static void display() {
             for (int k = 0; k < 3; ++k) vst.pad_pos_eci_m[k] = o->OUT22[3 + k];
         }
 
-        if (g_show_map) {
+        if (g_view != StudioView::Downlink) {
             g_map.render(rx, ry, rw, rh,
                          g_scene->width, g_scene->height,
                          t_sim,
@@ -975,15 +998,13 @@ static void motion(int mx, int my) {
 static void key(unsigned char c, int, int) {
     if (c == 27 || c == 'q' || c == 'Q') std::exit(0);
     if (c == 's' || c == 'S') { panel::g_render_spheres_only = !panel::g_render_spheres_only; }
-    if (c == 'd' || c == 'D') {
-        g_show_map = !g_show_map;
-        std::fprintf(stderr, "map-view: %s\n", g_show_map ? "on" : "off");
-    }
     if (c == 'v' || c == 'V') {
-        g_map.toggle_views_swapped();
-        std::fprintf(stderr, "map-view: main=%s inset=%s\n",
-                     g_map.views_swapped() ? "vehicle" : "earth",
-                     g_map.views_swapped() ? "earth"   : "vehicle");
+        const StudioView next =
+            (g_view == StudioView::Map)    ? StudioView::Visual   :
+            (g_view == StudioView::Visual) ? StudioView::Downlink :
+                                             StudioView::Map;
+        apply_studio_view(next, true);
+        glutPostRedisplay();
     }
 #ifdef DSKYMATIC_AUDIO
     if (c == 'a' || c == 'A') {
@@ -996,8 +1017,14 @@ static void key(unsigned char c, int, int) {
 static void print_usage(const char *argv0) {
     std::fprintf(stderr,
         "usage: %s [SCENE_PATH]\n"
+        "           [--view map|visual|downlink]\n"
         "           [--save-state-time SEC] [--resume FILE] [--max-window]\n"
         "\n"
+        "  --view MODE             Set starting overview panel view:\n"
+        "                            map      - Earth map main, 3D visual inset (default)\n"
+        "                            visual   - 3D visual main, Earth map inset\n"
+        "                            downlink - AGC downlink data view (no inset)\n"
+        "                          Press 'V' in-app to cycle map -> visual -> downlink.\n"
         "  --save-state-time SEC   Save full sim state the first tick on or\n"
         "                          after sim-elapsed SEC seconds when the\n"
         "                          AGC is not driving the IMU CDUs (coarse\n"
@@ -1091,6 +1118,29 @@ int main(int argc, char **argv) {
             g_save_force = true;
         } else if (std::strcmp(argv[i], "--max-window") == 0) {
             max_window = true;
+        } else if (std::strcmp(argv[i], "--view") == 0) {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "--view requires an argument: map, visual, or downlink\n");
+                print_usage(argv[0]);
+                return 2;
+            }
+            std::string v = argv[++i];
+            for (char &ch : v) {
+                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            }
+            if (v == "map") {
+                g_view = StudioView::Map;
+            } else if (v == "visual") {
+                g_view = StudioView::Visual;
+            } else if (v == "downlink") {
+                g_view = StudioView::Downlink;
+            } else {
+                std::fprintf(stderr,
+                    "invalid --view '%s' (expected map, visual, or downlink)\n",
+                    v.c_str());
+                print_usage(argv[0]);
+                return 2;
+            }
         } else if (std::strcmp(argv[i], "--font-scale") == 0 && i + 1 < argc) {
             user_font_scale = (float)std::atof(argv[++i]);
         } else if (std::strcmp(argv[i], "--model-dir") == 0 && i + 1 < argc) {
@@ -1257,6 +1307,7 @@ int main(int argc, char **argv) {
         }
     }
     g_map.init_vehicle_model(model_dir);
+    apply_studio_view(g_view, false);
 #ifdef DSKYMATIC_AUDIO
     g_cabin_audio.init();
     dsky_click::set_gain(g_cabin_audio.gains()[dso::CabinChannel::DskyRelays]
