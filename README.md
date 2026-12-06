@@ -1,9 +1,9 @@
 # The DSKY-matic Project
-A Functioning Apollo DSKY Replica - October 2021
+A Functioning Apollo DSKY Replica - October 2026
 
 ## Introduction
 
-The Apollo Guidance Compuer (AGC) is one of the critical inventions that made the U.S. moon landings possible. AGC's were installed in both the Apollo Command Module and Lunar Module. MIT and NASA archives, as well as important contributions from researchers have given us a rich set of detail about how this computer was constructed.
+The Apollo Guidance Computer (AGC) is one of the critical inventions that made the U.S. moon landings possible. AGC's were installed in both the Apollo Command Module and Lunar Module. MIT and NASA archives, as well as important contributions from researchers have given us a rich set of detail about how this computer was constructed.
 
 Space and computer enthusiasts like me from all over the world have enjoyed exploring this work from the early space era.
 
@@ -78,7 +78,9 @@ Now clone all submodules:
 
 ## Running the Apollo-7 Simulation
 
-This repository builds a human-in-the-loop simulation of the Apollo 7 (AS-205) Saturn IB launch. Vehicle dynamics and LVDC guidance come from the `Apollo-Saturn-IB` submodule; the CSM AGC is Ron Burkey's `yaAGC` running the Colossus 249 flight software.
+This repository includes a human-in-the-loop simulation of the Apollo 7 (AS-205) Saturn IB launch. Vehicle dynamics and LVDC guidance come from the `Apollo-Saturn-IB` submodule; the CSM AGC is Ron Burkey's `yaAGC` running the Colossus 249 flight software.
+
+![dskymatic-studio](images/studio-main-window.png)
 
 > **Quick Start (Pre-Built Binaries):** For Windows 11 and Linux download instructions, keyboard controls (`V` / `A`), and the complete Apollo 7 launch timeline, see **[`dskymatic-studio.md`](dskymatic-studio.md)**.
 
@@ -254,7 +256,7 @@ This project would not have been possible without the generous and open work of 
 
 ## DSKY-matic License
 
-Software components (everything in "./src") are licensed under the GPL v2. All other elements are covered 
+Software components (everything in "./src") are licensed under the GPL v2. All other elements are covered
 under Creative Commons Attribution/Share-Alike, all text above must be included in any redistribution. See license.txt for additional details.
 
 ## My Background
@@ -266,5 +268,5 @@ My name is Riley Rainey. I'm a software developer by profession. I spent a numbe
 There's no official support available, but you can [leave comments or create an issue](https://github.com/rrainey/DSKY-alarm-panel-replica/issues) in this GitHub project.
 
 
-[![Creative Commons License](https://i.creativecommons.org/l/by-sa/4.0/88x31.png)](http://creativecommons.org/licenses/by-sa/4.0/)  
+[![Creative Commons License](https://i.creativecommons.org/l/by-sa/4.0/88x31.png)](http://creativecommons.org/licenses/by-sa/4.0/)
 This work is licensed under a [Creative Commons Attribution-ShareAlike 4.0 International License](http://creativecommons.org/licenses/by-sa/4.0/).
