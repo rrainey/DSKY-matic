@@ -40,7 +40,7 @@ Major to-dos:
 * [**complete**] design and test an alternative to the original Electroluminescent Display module. This alternate assembly uses LEDs in place of the EL display.  It's easier to build and may be more reliable over time - if not as cool.
 * [**complete**] build and test batch of the revised (current limited) EL Driver boards
 * [**complete**] test fully integrated DSKY hardware and software driver configuration
-* [**in progress**] Integrated AGC and spacecraft simulator software (`dskymatic-studio` / `dskymatic-headless` -- see [Running the Apollo-7 Simulation](#running-the-apollo-7-simulation))
+* [**in progress**] Integrated AGC and spacecraft simulator software (`dskymatic-studio` / `dskymatic-headless` -- see [`dskymatic-studio.md`](dskymatic-studio.md) and [Running the Apollo-7 Simulation](#running-the-apollo-7-simulation))
 
 ### Cloning
 
@@ -80,9 +80,11 @@ Now clone all submodules:
 
 This repository builds a human-in-the-loop simulation of the Apollo 7 (AS-205) Saturn IB launch. Vehicle dynamics and LVDC guidance come from the `Apollo-Saturn-IB` submodule; the CSM AGC is Ron Burkey's `yaAGC` running the Colossus 249 flight software.
 
+> **Quick Start (Pre-Built Binaries):** For Windows 11 and Linux download instructions, keyboard controls (`V` / `A`), and the complete Apollo 7 launch timeline, see **[`dskymatic-studio.md`](dskymatic-studio.md)**.
+
 Two modes are built from this tree:
 
-- **`dskymatic-studio`** - interactive on-screen DSKY + FDAI panel running at wall-clock pace. This is the mode you want on a desktop with no DSKY-matic hardware attached. (It is the former `apolloa` application, migrated here from `Apollo-Saturn-IB`.)
+- **`dskymatic-studio`** - interactive on-screen DSKY + FDAI panel, 3D Earth/Saturn IB launch visuals, and procedural CM cabin audio running at wall-clock pace. This is the mode you want on a desktop with no DSKY-matic hardware attached — see [`dskymatic-studio.md`](dskymatic-studio.md) for pre-built releases and usage. (It is the former `apolloa` application, migrated here from `Apollo-Saturn-IB`.)
 - **`dskymatic-headless`** - no GL window; drives a real DSKY-matic over the `IDskyHardware` driver interface. The default `StderrDskyHardware` prints lamp/display updates to stderr, so this mode is also useful on a desktop for debugging the AGC output.
 
 For headless plant-only runs (JSON scenario in, final-state JSON + 1 Hz CSV out, ~150x real time, no AGC in the loop), use the `batch_sim` tool that still lives in [`Apollo-Saturn-IB/`](Apollo-Saturn-IB/README.md).
