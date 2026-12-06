@@ -65,6 +65,14 @@ Ns 24.0
 d 1.000
 illum 2
 
+newmtl paint_zinc_chromate
+Ka 0.420 0.515 0.320
+Kd 0.420 0.515 0.320
+Ks 0.057 0.057 0.057
+Ns 44.8
+d 1.000
+illum 2
+
 newmtl mat_sib_tank_black
 Ka 1.000 1.000 1.000
 Kd 1.000 1.000 1.000

@@ -72,8 +72,10 @@ constexpr float  kPedestalCenterY_raw    = 4.166f;
 constexpr double kPedestalYawCCW_deg     = (44.07-90.0);
 constexpr double kPedestalMaxMet_sec     = 20.0;
 
-// LES jettison time post-liftoff (matches saturn_ib_stack.c LES_Jettison: T1_sec >= 163.11)
-constexpr double kLesJettisonMet_sec = 163.11;
+// Ullage & LES jettison times post-liftoff (matches saturn_ib_stack.c:
+// Ullage_Jettison T1_sec >= 156.41, LES_Jettison T1_sec >= 163.11)
+constexpr double kUllageJettisonMet_sec = 156.41;
+constexpr double kLesJettisonMet_sec    = 163.11;
 
 // Camera framing: telephoto perspective pulled out far enough so the entire
 // 68.2 m stack (spanning -36.3 m aft to +31.9 m fwd from S-IVB center) fits
@@ -642,6 +644,7 @@ struct VehicleInset::Impl {
     MeshAssembly                                 sib;
     MeshAssembly                                 upper;
     MeshAssembly                                 bpc_les;
+    MeshAssembly                                 ullage[3];
     MeshAssembly                                 pedestal;
     double                                       pedestal_height_m = 0.0;
     SibPlume                                     sib_plume;
@@ -739,6 +742,15 @@ bool VehicleInset::init(const std::string &model_dir,
                                       m_impl->vbo, m_impl->sib);
     bool ok_les   = load_obj_assembly((dir / "asm_bpc_les.obj").string(),
                                       m_impl->vbo, m_impl->bpc_les);
+    size_t ull_tris = 0;
+    for (int i = 0; i < 3; ++i) {
+        std::string fn = "asm_ullage_" + std::to_string(i + 1) + ".obj";
+        if (std::filesystem::exists(dir / fn)) {
+            if (load_obj_assembly((dir / fn).string(), m_impl->vbo, m_impl->ullage[i])) {
+                ull_tris += m_impl->ullage[i].total_tris;
+            }
+        }
+    }
 
     // Optional static LC-34 launch pedestal (scaled cm -> m, origin at base center).
     std::filesystem::path ped_dir;
@@ -768,12 +780,13 @@ bool VehicleInset::init(const std::string &model_dir,
 
     m_impl->ready = ok_upper;
     std::fprintf(stderr,
-        "vehicle_inset: loaded from %s (vbo=%d, mats=%zu, tris: sib=%zu upper=%zu les=%zu ped=%zu h=%.2fm)\n",
+        "vehicle_inset: loaded from %s (vbo=%d, mats=%zu, tris: sib=%zu upper=%zu ullage=%zu les=%zu ped=%zu h=%.2fm)\n",
         model_dir.c_str(),
         m_impl->vbo.available() ? 1 : 0,
         m_impl->materials.size(),
         m_impl->sib.total_tris,
         m_impl->upper.total_tris,
+        ull_tris,
         m_impl->bpc_les.total_tris,
         m_impl->pedestal.total_tris,
         m_impl->pedestal_height_m);
@@ -992,6 +1005,7 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
     }
     upper_plume_st.sivb_ign_dt_sec    = st.sivb_ign_dt_sec;
     upper_plume_st.sivb_cutoff_dt_sec = st.sivb_cutoff_dt_sec;
+    for (int k = 0; k < 6; ++k) upper_plume_st.aps_level[k] = st.aps_level[k];
     upper_plume_st.sun_vis            = sun_vis;
 
     V3 cam_rel_u = cam_pos - sivb_center_shift;
@@ -1057,6 +1071,53 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
     m_impl->draw_assembly(m_impl->upper, m_impl->materials);
     glPopMatrix();
 
+    // 4a2. Three detachable S-IVB TX-280-10 solid ullage motor casings:
+    //      rigidly mated until Ullage_Jettison (T1_sec >= 156.41 s), then
+    //      kicked radially outward by ejection springs while accelerating aft
+    //      relative to the J-2-powered S-IVB, exposing SIVB_ullage_mounts.
+    {
+        bool   ull_jett = st.ullage_jettison || (st.liftoff && met_sec >= kUllageJettisonMet_sec);
+        double udt      = (st.ullage_jett_dt_sec >= 0.0)
+                          ? st.ullage_jett_dt_sec
+                          : (ull_jett ? std::max(0.0, met_sec - kUllageJettisonMet_sec) : -1.0);
+        static constexpr double kUllCtr[3][3] = {
+            {30.6104, -1.7618,  2.9866},
+            {30.6104, -1.7618, -2.9866},
+            {30.6104,  3.4662, -0.0972},
+        };
+        static constexpr double kUllRad[3][2] = {
+            {-0.5081,  0.8613},
+            {-0.5081, -0.8613},
+            { 0.9996, -0.0281},
+        };
+        for (int i = 0; i < 3; ++i) {
+            if (!m_impl->ullage[i].valid()) continue;
+            if (!st.liftoff || !ull_jett) {
+                glPushMatrix();
+                glMultMatrixd(M_upper);
+                m_impl->draw_assembly(m_impl->ullage[i], m_impl->materials);
+                glPopMatrix();
+            } else if (udt >= 0.0 && udt < 4.5) {
+                // Radial spring kick (~2.8 m/s), nose-outward pitch tumble
+                // (~55 deg/s around tangential axis), and ~0.8 g aft drift
+                // relative to the accelerating S-IVB.
+                const double d_rad = 2.8 * udt;
+                const double d_x   = -0.5 * 8.0 * udt * udt;
+                const double pitch = 55.0 * udt;
+                const double ry    = kUllRad[i][0];
+                const double rz    = kUllRad[i][1];
+                glPushMatrix();
+                glMultMatrixd(M_upper);
+                glTranslated(d_x, d_rad * ry, d_rad * rz);
+                glTranslated(kUllCtr[i][0], kUllCtr[i][1], kUllCtr[i][2]);
+                glRotated(pitch, 0.0, -rz, ry);
+                glTranslated(-kUllCtr[i][0], -kUllCtr[i][1], -kUllCtr[i][2]);
+                m_impl->draw_assembly(m_impl->ullage[i], m_impl->materials);
+                glPopMatrix();
+            }
+        }
+    }
+
     // 4b. S-IB stage + interstage: mated pre-staging; real 6-DoF separation
     //     post-staging using OUT11 relative to OUT12.
     if (sib_visible) {
@@ -1077,13 +1138,16 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
 
     if (m_impl->bpc_les.valid()) {
         const double met = st.sim_elapsed_sec - st.liftoff_offset_sec;
-        if (!st.liftoff || met < kLesJettisonMet_sec) {
+        const bool   les_jett = st.les_jettison || (st.liftoff && met >= kLesJettisonMet_sec);
+        if (!st.liftoff || !les_jett) {
             glPushMatrix();
             glMultMatrixd(M_upper);
             m_impl->draw_assembly(m_impl->bpc_les, m_impl->materials);
             glPopMatrix();
         } else {
-            les_dt = met - kLesJettisonMet_sec;
+            les_dt = (st.les_jett_dt_sec >= 0.0)
+                     ? st.les_jett_dt_sec
+                     : std::max(0.0, met - kLesJettisonMet_sec);
             if (les_dt < 5.0) {
                 // Realistic Tower Jettison Motor departure (~5.5 g along +X
                 // with gentle pitch-off away from the flight path).

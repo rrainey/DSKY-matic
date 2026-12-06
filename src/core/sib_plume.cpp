@@ -457,8 +457,10 @@ uniform float u_j2_vex;      // J-2 physical exhaust velocity [m/s] (3281-4129)
 uniform float u_j2_pu;       // 0 = 5.5:1 mainstage, 1 = 4.5:1 PU-shifted
 uniform float u_les_th;      // 0..1 LES Tower Jettison Motor throttle
 uniform float u_les_dt;      // seconds since LES_Jettison
+uniform vec3  u_aps_m1;      // APS Module I (+Z) levels: (P, II, IV)
+uniform vec3  u_aps_m3;      // APS Module III (-Z) levels: (P, II, IV)
 
-uniform float u_pass_mode;   // 0=H1, 1=Retro, 2=Ullage, 3=J-2, 4=LES TJM
+uniform float u_pass_mode;   // 0=H1, 1=Retro, 2=Ullage, 3=J-2, 4=LES TJM, 5=APS
 
 // --- Fast 3D hash & smooth value noise (no uint ops -> GLSL 1.20 safe) ---
 
@@ -576,6 +578,34 @@ void eval_h1_jet(vec3 p, vec3 noz_pos, vec3 noz_dir, float throttle,
     float strength = throttle * mix(mix(0.42, 0.94, is_outboard), 0.26, u_vac_blend)
                    * (1.0 - 0.22 * u_ieco_only);
     emit_sum += plume_blackbody(tn) * (strength * radial_w * entry_w * axial_w * alt_att);
+}
+
+// Evaluate one S-IVB 150-lbf hypergolic (MMH / N2O4) vacuum APS thruster jet
+void eval_aps_jet(vec3 p, vec3 npos, vec3 ndir, float level,
+                  float adv_aps, float flicker, inout vec3 emit_sum) {
+    if (level <= 0.01) return;
+    vec3  rel = p - npos;
+    float d   = dot(rel, ndir);
+    if (d < -0.15 || d > 5.4) return;
+    vec3  perp = rel - ndir * d;
+    float rp   = length(perp);
+
+    float jlen = 3.8 + 1.0 * level;
+    float s    = clamp(d / jlen, 0.0, 1.0);
+    // Supersonic hypergolic exhaust (~2850 m/s): crisp near-nozzle core + rapid vacuum fan
+    vec3  tp   = vec3(d * 0.09 - adv_aps, perp.x * 1.8 + perp.y * 1.4, perp.z * 1.6);
+    float tn   = fbm3(tp);
+    float jrad = (0.086 + max(0.0, d) * 0.44 * pow(s + 0.06, 0.80)) * (0.93 + 0.14 * tn);
+    float nr   = rp / max(0.08, jrad);
+    if (nr > 1.25) return;
+
+    float rw = exp(-2.6 * nr * nr) * (1.0 - smoothstep(0.72, 1.25, nr));
+    float aw = smoothstep(-0.08, 0.14, d) * pow(1.0 - s, 1.55);
+    // Clean hypergolic MMH/N2O4 vacuum color: bright ivory/pale gold core -> translucent peach-white fan
+    vec3  col = mix(vec3(1.22, 1.04, 0.80),
+                    vec3(0.88, 0.72, 0.68),
+                    clamp(s * 0.85 + nr * 0.30, 0.0, 1.0));
+    emit_sum += col * (level * 1.35 * rw * aw * (0.86 + 0.28 * tn) * flicker);
 }
 
 void main() {
@@ -911,8 +941,8 @@ void main() {
             // =============================================================
             float dt = u_ullage_dt;
             if (dt >= 0.0 && dt < 11.4) {
-                const float c_u = 0.98973;  // cos(8.22 deg)
-                const float s_u = 0.14297;  // sin(8.22 deg)
+                const float c_u = 0.98958;  // cos(8.28 deg)
+                const float s_u = 0.14401;  // sin(8.28 deg)
                 float trail_env = smoothstep(0.06, 0.35, dt) * (1.0 - smoothstep(4.2, 11.2, dt));
                 vec3  trail_col = mix(vec3(0.95, 0.48, 0.18), vec3(0.62, 0.44, 0.38),
                                       smoothstep(2.5, 6.5, dt)) * (0.45 + 0.55 * u_sun_vis);
@@ -921,14 +951,14 @@ void main() {
                     vec3 npos;
                     vec2 rad2;
                     if (m == 0) {
-                        npos = vec3(30.0571, -1.7754, -3.0196);
-                        rad2 = vec2(-0.5069, -0.8620);
+                        npos = vec3(30.0817, -1.7928, -3.0391);
+                        rad2 = vec2(-0.5081, -0.8613);
                     } else if (m == 1) {
-                        npos = vec3(30.0571, -1.7754,  3.0196);
-                        rad2 = vec2(-0.5069,  0.8620);
+                        npos = vec3(30.0817, -1.7928,  3.0391);
+                        rad2 = vec2(-0.5081,  0.8613);
                     } else {
-                        npos = vec3(30.0570,  3.5011, -0.0993);
-                        rad2 = vec2( 0.9996, -0.0284);
+                        npos = vec3(30.0817,  3.5271, -0.0990);
+                        rad2 = vec2( 0.9996, -0.0281);
                     }
                     vec3 ndir = vec3(-c_u, s_u * rad2.x, s_u * rad2.y);
 
@@ -1084,7 +1114,7 @@ void main() {
             }
 
             emit *= flicker;
-        } else {
+        } else if (u_pass_mode < 4.5) {
             // =============================================================
             // PASS 4: LES Tower Jettison Motor (Thiokol TE-395)
             //         Two opposing solid-propellant nozzles on asm_bpc_les.obj:
@@ -1148,6 +1178,20 @@ void main() {
                     }
                 }
             }
+        } else {
+            // =============================================================
+            // PASS 5: S-IVB APS 6 Hypergolic 150-lbf Attitude Thrusters
+            //         Exact nozzle exits on revised AS-205 asm_upper.obj:
+            //           APS_I  (+Z): P (exhaust +Z), II (exhaust -Y), IV (exhaust +Y)
+            //           APS_III(-Z): P (exhaust -Z), II (exhaust -Y), IV (exhaust +Y)
+            // =============================================================
+            float adv_aps = mod(u_time * 2850.0 * 0.09, 512.0);
+            eval_aps_jet(p, vec3(30.6781,  0.0000,  3.7706), vec3(0.0,  0.0,  1.0), u_aps_m1.x, adv_aps, flicker, emit);
+            eval_aps_jet(p, vec3(30.5511, -0.3099,  3.5370), vec3(0.0, -1.0,  0.0), u_aps_m1.y, adv_aps, flicker, emit);
+            eval_aps_jet(p, vec3(30.8051,  0.3099,  3.5370), vec3(0.0,  1.0,  0.0), u_aps_m1.z, adv_aps, flicker, emit);
+            eval_aps_jet(p, vec3(30.6781,  0.0000, -3.7706), vec3(0.0,  0.0, -1.0), u_aps_m3.x, adv_aps, flicker, emit);
+            eval_aps_jet(p, vec3(30.8051, -0.3099, -3.5370), vec3(0.0, -1.0,  0.0), u_aps_m3.y, adv_aps, flicker, emit);
+            eval_aps_jet(p, vec3(30.5511,  0.3099, -3.5370), vec3(0.0,  1.0,  0.0), u_aps_m3.z, adv_aps, flicker, emit);
         }
 
         // Front-to-back radiative transfer integration (premultiplied alpha)
@@ -1255,6 +1299,8 @@ struct SibPlume::Impl {
     GLint loc_j2_pu      = -1;
     GLint loc_les_th     = -1;
     GLint loc_les_dt     = -1;
+    GLint loc_aps_m1     = -1;
+    GLint loc_aps_m3     = -1;
     GLint loc_pass_mode  = -1;
 
     bool begin_raymarch(int vp_x, int vp_y, int vp_w, int vp_h,
@@ -1388,6 +1434,8 @@ void SibPlume::init() {
     m_impl->loc_j2_pu     = g.get_uniform_loc(p, "u_j2_pu");
     m_impl->loc_les_th    = g.get_uniform_loc(p, "u_les_th");
     m_impl->loc_les_dt    = g.get_uniform_loc(p, "u_les_dt");
+    m_impl->loc_aps_m1    = g.get_uniform_loc(p, "u_aps_m1");
+    m_impl->loc_aps_m3    = g.get_uniform_loc(p, "u_aps_m3");
     m_impl->loc_pass_mode = g.get_uniform_loc(p, "u_pass_mode");
 
     glGenTextures(1, &m_impl->depth_tex);
@@ -1580,8 +1628,12 @@ void SibPlume::render_upper(int vp_x, int vp_y, int vp_w, int vp_h,
     const bool ullage_active = (st.ullage_dt_sec >= 0.0 && st.ullage_dt_sec < 11.4);
     const J2Regime j2 = evaluate_j2_regime(st);
     const bool j2_active = (j2.throttle > 0.005 || j2.bleed_vis > 0.005 || j2.seco_vent > 0.005);
+    bool aps_active = false;
+    for (int k = 0; k < 6; ++k) {
+        if (st.aps_level[k] > 0.01f) { aps_active = true; break; }
+    }
 
-    if (!ullage_active && !j2_active) return;
+    if (!ullage_active && !j2_active && !aps_active) return;
 
     if (!m_impl->begin_raymarch(vp_x, vp_y, vp_w, vp_h,
                                 st.cam_pos_body, st.sun_dir_body,
@@ -1600,6 +1652,8 @@ void SibPlume::render_upper(int vp_x, int vp_y, int vp_w, int vp_h,
     g.uniform1f(m_impl->loc_j2_seco_v, static_cast<float>(j2.seco_vent));
     g.uniform1f(m_impl->loc_j2_vex,    static_cast<float>(j2.vex_mps));
     g.uniform1f(m_impl->loc_j2_pu,     static_cast<float>(j2.pu_shift));
+    g.uniform3f(m_impl->loc_aps_m1,    st.aps_level[0], st.aps_level[1], st.aps_level[2]);
+    g.uniform3f(m_impl->loc_aps_m3,    st.aps_level[3], st.aps_level[4], st.aps_level[5]);
 
     // Pass 2: 3 S-IVB aft-skirt solid ullage rocket motors
     if (ullage_active) {
@@ -1616,6 +1670,16 @@ void SibPlume::render_upper(int vp_x, int vp_y, int vp_w, int vp_h,
         const float bmin[3] = { -2.5f, -13.0f, -13.0f};
         const float bmax[3] = { 26.8f,  13.0f,  13.0f};
         g.uniform1f(m_impl->loc_pass_mode, 3.0f);
+        g.uniform3f(m_impl->loc_box_min, bmin[0], bmin[1], bmin[2]);
+        g.uniform3f(m_impl->loc_box_max, bmax[0], bmax[1], bmax[2]);
+        draw_box_geometry(bmin, bmax);
+    }
+
+    // Pass 5: S-IVB APS 6 hypergolic 150-lbf attitude thrusters
+    if (aps_active) {
+        const float bmin[3] = { 27.0f, -6.5f, -10.5f};
+        const float bmax[3] = { 34.5f,  6.5f,  10.5f};
+        g.uniform1f(m_impl->loc_pass_mode, 5.0f);
         g.uniform3f(m_impl->loc_box_min, bmin[0], bmin[1], bmin[2]);
         g.uniform3f(m_impl->loc_box_max, bmax[0], bmax[1], bmax[2]);
         draw_box_geometry(bmin, bmax);

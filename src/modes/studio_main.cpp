@@ -13,8 +13,8 @@
 
 #include <SaturnStartupHelper.h>
 #include <SaturnIBStack.h>
+#include <SaturnIBPlantObliq.h>
 #include <SaturnIBAgcBridge.h>
-#include <igm_trace.h>
 #include <ChannelQueue.h>
 #include <SimClock.h>
 #include <save_state.h>
@@ -527,30 +527,61 @@ static void display() {
         static double s_ieco_t        = -1.0;
         static double s_oeco_t        = -1.0;
         static double s_sep_t         = -1.0;
+        static double s_ull_start_t   = -1.0;
+        static double s_ull_jett_t    = -1.0;
+        static double s_les_jett_t    = -1.0;
         static double s_sivb_ign_t    = -1.0;
         static double s_sivb_cutoff_t = -1.0;
+        static double s_last_aps_t    = -1.0;
+        static float  s_aps_level[6]  = {0, 0, 0, 0, 0, 0};
         const double t_lo = g_lv->GetModelInputs()
                                 ? g_lv->GetModelInputs()->T_L_prime_sec
                                 : 300.0;
-        IgmTraceSample igm_s{};
-        bool sivb_cutoff = false;
-        if (o->bS_IVB_EngineStart && g_lv->FillIgmTrace(&igm_s, t_sim)) {
-            sivb_cutoff = (std::isfinite(igm_s.bCutoff) && igm_s.bCutoff > 0.5);
-        }
+        SaturnIBVisualTelemetry vtel{};
+        g_lv->FillVisualTelemetry(&vtel, true);
+        const bool sivb_cutoff = (vtel.bSIVCutoff != 0);
+        const bool ull_start   = (vtel.bUllageMotorStart != 0);
+        const bool ull_jett    = (vtel.bUllageJettison != 0);
+        const bool les_jett    = (vtel.bLesJettison != 0);
+
         if (o->bIECO && s_ieco_t < 0.0) {
             s_ieco_t = (t_sim - t_lo > 143.0) ? (t_lo + 140.80) : t_sim;
         }
         if (o->bOECO && s_oeco_t < 0.0) {
             s_oeco_t = (t_sim - t_lo > 146.0) ? (t_lo + 143.80) : t_sim;
         }
+        if (ull_start && s_ull_start_t < 0.0) {
+            s_ull_start_t = (t_sim - t_lo > 148.0) ? (t_lo + 144.90) : t_sim;
+        }
         if (o->bStageSep && s_sep_t < 0.0) {
-            s_sep_t  = (t_sim - t_lo > 148.0) ? (t_lo + 145.15) : t_sim;
+            s_sep_t = (t_sim - t_lo > 148.0) ? (t_lo + 145.15) : t_sim;
         }
         if (o->bS_IVB_EngineStart && s_sivb_ign_t < 0.0) {
             s_sivb_ign_t = (t_sim - t_lo > 150.0) ? (t_lo + 146.50) : t_sim;
         }
+        if (ull_jett && s_ull_jett_t < 0.0) {
+            s_ull_jett_t = (t_sim - t_lo > 160.0) ? (t_lo + 156.41) : t_sim;
+        }
+        if (les_jett && s_les_jett_t < 0.0) {
+            s_les_jett_t = (t_sim - t_lo > 168.0) ? (t_lo + 163.11) : t_sim;
+        }
         if (sivb_cutoff && s_sivb_cutoff_t < 0.0) {
-            s_sivb_cutoff_t = (t_sim - t_lo > 620.0) ? (t_lo + 614.50) : t_sim;
+            s_sivb_cutoff_t = (t_sim - t_lo > 620.0) ? (t_lo + 614.02) : t_sim;
+        }
+
+        // Smooth 60 ms tailoff on latched 200 Hz APS DRM pulses so brief
+        // 15-30 ms attitude-control firings read crisply at 60 FPS.
+        const double dt_aps = (s_last_aps_t >= 0.0)
+                              ? std::max(0.0, std::min(0.25, t_sim - s_last_aps_t))
+                              : 0.016;
+        s_last_aps_t = t_sim;
+        const float aps_decay = static_cast<float>(dt_aps / 0.065);
+        for (int k = 0; k < 6; ++k) {
+            if ((vtel.aps_latched_mask & (1u << k)) != 0) {
+                s_aps_level[k] = 1.0f;
+            } else {
+                s_aps_level[k] = std::max(0.0f, s_aps_level[k] - aps_decay);
+            }
         }
 
         dskymatic::VehicleInsetState vst;
@@ -561,20 +592,20 @@ static void display() {
         vst.oeco               = (o->bOECO != 0);
         vst.sivb_ign           = (o->bS_IVB_EngineStart != 0);
         vst.sivb_cutoff        = sivb_cutoff;
+        vst.ullage_jettison    = ull_jett;
+        vst.les_jettison       = les_jett;
         vst.altitude_m         = valt;
         vst.airspeed_mps       = (o->bStageSep ? o->OUT12[13] : o->OUT11[13]);
         if (!std::isfinite(vst.airspeed_mps) || !o->bLiftoff) vst.airspeed_mps = 0.0;
-        vst.ieco_dt_sec        = (s_ieco_t >= 0.0) ? std::max(0.0, t_sim - s_ieco_t) : -1.0;
-        vst.oeco_dt_sec        = (s_oeco_t >= 0.0) ? std::max(0.0, t_sim - s_oeco_t) : -1.0;
-        vst.sep_dt_sec         = (s_sep_t  >= 0.0) ? std::max(0.0, t_sim - s_sep_t)  : -1.0;
-        // LVDC fires S-IVB ullage at T3 = 1.10 s after OECO (0.28 s before stage sep)
-        if (s_oeco_t >= 0.0 && (t_sim - s_oeco_t) >= 1.10) {
-            vst.ullage_dt_sec = (t_sim - s_oeco_t) - 1.10;
-        } else if (s_sep_t >= 0.0) {
-            vst.ullage_dt_sec = std::max(0.0, t_sim - s_sep_t) + 0.28;
-        }
+        vst.ieco_dt_sec        = (s_ieco_t        >= 0.0) ? std::max(0.0, t_sim - s_ieco_t)        : -1.0;
+        vst.oeco_dt_sec        = (s_oeco_t        >= 0.0) ? std::max(0.0, t_sim - s_oeco_t)        : -1.0;
+        vst.sep_dt_sec         = (s_sep_t         >= 0.0) ? std::max(0.0, t_sim - s_sep_t)         : -1.0;
+        vst.ullage_dt_sec      = (s_ull_start_t   >= 0.0) ? std::max(0.0, t_sim - s_ull_start_t)   : -1.0;
+        vst.ullage_jett_dt_sec = (s_ull_jett_t    >= 0.0) ? std::max(0.0, t_sim - s_ull_jett_t)    : -1.0;
+        vst.les_jett_dt_sec    = (s_les_jett_t    >= 0.0) ? std::max(0.0, t_sim - s_les_jett_t)    : -1.0;
         vst.sivb_ign_dt_sec    = (s_sivb_ign_t    >= 0.0) ? std::max(0.0, t_sim - s_sivb_ign_t)    : -1.0;
         vst.sivb_cutoff_dt_sec = (s_sivb_cutoff_t >= 0.0) ? std::max(0.0, t_sim - s_sivb_cutoff_t) : -1.0;
+        for (int k = 0; k < 6; ++k) vst.aps_level[k] = s_aps_level[k];
         vst.year = y; vst.month = mo; vst.day = d;
         vst.hour = h; vst.minute = mi; vst.second = se;
 

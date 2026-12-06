@@ -47,6 +47,8 @@ struct VehicleInsetState {
     bool   oeco               = false;
     bool   sivb_ign           = false;
     bool   sivb_cutoff        = false;
+    bool   ullage_jettison    = false;
+    bool   les_jettison       = false;
 
     // Active stage atmospheric / flight scalars (for physics-based plumes)
     double altitude_m         = 0.0;
@@ -57,8 +59,13 @@ struct VehicleInsetState {
     double oeco_dt_sec        = -1.0;
     double sep_dt_sec         = -1.0;
     double ullage_dt_sec      = -1.0;
+    double ullage_jett_dt_sec = -1.0;
+    double les_jett_dt_sec    = -1.0;
     double sivb_ign_dt_sec    = -1.0;
     double sivb_cutoff_dt_sec = -1.0;
+
+    // S-IVB APS 6 thruster visual levels [0..1] (Mod I: P,II,IV; Mod III: P,II,IV)
+    float  aps_level[6]       = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
     // Active stage state in ECI (mated stack pre-sep; S-IVB+CSM post-sep)
     double pos_eci_m[3]       = {0.0, 0.0, 0.0};

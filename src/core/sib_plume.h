@@ -72,6 +72,11 @@ struct UpperPlumeState {
     double sivb_ign_dt_sec    = -1.0;  // bS_IVB_EngineStart rising edge
     double sivb_cutoff_dt_sec = -1.0;  // bSIVCutoff / SECO rising edge
 
+    // S-IVB APS 6 hypergolic attitude-control thruster visual intensity [0..1]:
+    //   [0]=Mod I P (+Z), [1]=Mod I II (-Y), [2]=Mod I IV (+Y),
+    //   [3]=Mod III P (-Z), [4]=Mod III II (-Y), [5]=Mod III IV (+Y)
+    float  aps_level[6]       = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+
     // Camera position and sun direction expressed in S-IVB (upper stage) body coords
     double cam_pos_body[3]    = {0.0, 190.0, 0.0};
     double sun_dir_body[3]    = {1.0, 0.0, 0.0};

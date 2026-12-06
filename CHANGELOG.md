@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-05
+
+### Added
+- **S-IVB APS Hypergolic Attitude-Control Thruster Plumes**:
+  - Updated `Apollo-Saturn-IB` submodule (`128729d`) with a read-only `SaturnIBVisualTelemetry` accessor exposing the 6-bit live & 200 Hz-latched APS thruster command mask (`APS I` & `APS III`: `P`, `II`, `IV`), plus `bUllageMotorStart`, `bUllageJettison`, `bLesJettison`, and `bSIVCutoff`.
+  - Added Pass 5 (`eval_aps_jet`) in `SibPlume` ([`src/core/sib_plume.cpp`](src/core/sib_plume.cpp)) rendering all 6 150-lbf MMH/N₂O₄ vacuum plumes from the exact revised AS-205 APS pod nozzles with a 65 ms visual pulse envelope in `dskymatic-studio`.
+- **Detachable S-IVB Ullage Motor Casings**:
+  - Integrated revised AS-205 Saturn IB 3D meshes into `data/saturn_ib/` (`asm_ullage_{1,2,3}.obj`, updated `asm_upper.obj` with AS-205 radial APS pitch nozzles, `SIVB_ullage_mounts`, and `paint_zinc_chromate` in `saturn_ib_sa205.mtl`).
+  - Animated all three spent TX-280-10 casings springing radially outward, pitching nose-outward, and drifting aft at `bUllageJettison` (`MET = 156.41 s`), exposing the dark-metal mounting pads.
+
+## [1.0.5] - 2026-12-05
+
+### Fixed
+- Corrected LC-34 launch pedestal ground orientation by 90 degrees in `VehicleInset`.
+
 ## [1.0.4] - 2026-12-05
 
 ### Added
