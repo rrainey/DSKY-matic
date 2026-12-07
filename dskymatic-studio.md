@@ -28,19 +28,17 @@ Pre-built portable archives for **Windows 11 (x86_64)** and **Linux (x86_64)** a
 
 1. Go to the [latest release](https://github.com/rrainey/DSKY-matic/releases/latest) and download **`dskymatic-studio-<version>-win64.zip`**.
 2. Right-click the downloaded `.zip` file and choose **Extract All...** to unpack it into a folder of your choice (for example, `C:\Users\<you>\dskymatic-studio`).
-3. Open **Windows Terminal** (PowerShell or Command Prompt) in the extracted folder and launch the simulator:
+3. Launch the simulator from the extracted folder:
 
-   - **Quick start at T-30 seconds (recommended):**
-     ```powershell
-     .\dskymatic-studio.exe --resume
-     ```
-     This loads the bundled `data\saved-state` checkpoint at **T-30 s** with the ISS already warmed up and aligned and the AGC in **P02** (Gyro Compassing), ready for liftoff.
+   - **Default start at T-30 seconds (recommended):**
+     Double-click **`dskymatic-studio.exe`** (or run `.\dskymatic-studio.exe` in Windows Terminal).
+     By default, `dskymatic-studio` automatically loads the bundled `data\saved-state` checkpoint at **T-30 s** with the ISS already warmed up and aligned and the AGC in **P02** (Gyro Compassing), ready for liftoff.
 
-   - **Full pre-launch cold start (T-5:00):**
+   - **Full pre-launch cold start (`SIM_T = 0.0`, T-5:00):**
      ```powershell
-     .\dskymatic-studio.exe
+     .\dskymatic-studio.exe --no-resume
      ```
-     (You can also double-click `dskymatic-studio.exe` directly for a cold start; see the [Pre-Launch Sequence](#pre-launch-sequence-t-500-to-t-000) below for the manual AGC steps required during a full countdown.)
+     Starts from `T-5:00` with the complete ISS warm-up, PAD LOAD/State Vector uplinks, and manual `V37E 01E` alignment (see the [Pre-Launch Sequence](#pre-launch-sequence-t-500-to-t-000) below).
 
 > **Note:** Because the release binary is unsigned, Windows Defender SmartScreen may prompt you on first launch (*More info → Run anyway*). You can verify the download checksum against `SHA256SUMS.txt` using `Get-FileHash dskymatic-studio-<version>-win64.zip -Algorithm SHA256`.
 
@@ -58,16 +56,16 @@ You can pin a specific release tag or choose a custom directory:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/rrainey/DSKY-matic/master/scripts/install-linux.sh | \
-  bash -s -- --version v1.1.1 --dir "$HOME/dskymatic-studio"
+  bash -s -- --version v1.1.2 --dir "$HOME/dskymatic-studio"
 ```
 
-Then run (quick start at T-30 s):
+Then run (starts at T-30 s in `P02` by default):
 
 ```bash
-dskymatic-studio --resume
+dskymatic-studio
 ```
 
-(Or `~/.local/opt/dskymatic-studio/dskymatic-studio --resume` if `~/.local/bin` is not in your `PATH`.)
+(Or `~/.local/opt/dskymatic-studio/dskymatic-studio` if `~/.local/bin` is not in your `PATH`. Pass `--no-resume` to start cold at `T-5:00`.)
 
 #### Option 2: Manual Download
 
@@ -77,7 +75,7 @@ dskymatic-studio --resume
    ```bash
    unzip dskymatic-studio-*-linux-x86_64.zip
    cd dskymatic-studio-*-linux-x86_64
-   ./dskymatic-studio --resume
+   ./dskymatic-studio
    ```
 
 ### Useful Command-Line Options
@@ -85,7 +83,8 @@ dskymatic-studio --resume
 | Option | Description |
 | :--- | :--- |
 | `--view MODE` | Select the starting view in the main right-hand panel: `map` (default — Earth map in main panel, 3D visual view in the inset), `visual` (3D visual view in main panel, Earth map in the inset), or `downlink` (AGC downlink data view with no inset). |
-| `--resume [FILE]` | Load a saved simulation state and skip the 4.5-minute ISS warmup/alignment sequence. Defaults to `data/saved-state` (resumes at **T-30 s** in AGC program `P02`). |
+| `--resume [FILE]` | Load a saved simulation state and skip the 4.5-minute ISS warmup/alignment sequence. **Enabled by default** using `data/saved-state` (resumes at **T-30 s** in AGC program `P02`); pass an explicit `FILE` to resume a custom save. |
+| `--no-resume` | Disable automatic state resume and start cold at **`SIM_T = 0.0` (`T-5:00`)** with the full ISS warm-up and prelaunch alignment sequence. |
 | `--save-state-time SEC` | Automatically save full AGC/IMU/vehicle state at the first CDU-idle tick on or after `SEC` simulation seconds and exit cleanly. |
 | `--font-scale N` | Additional scale multiplier for downlink/debug telemetry text (default `1.0`). |
 | `--version`, `-V` | Print the installed version and exit. |
@@ -137,16 +136,16 @@ The simulation clock starts at **1968-10-11 14:57:45 UT** (`T-5:00`, 300 seconds
 
 ### Pre-Launch Sequence (`T-5:00` to `T-0:00`)
 
-> **Tip:** Launching with `--resume` jumps straight to **`T-0:30`** with all steps below already completed and the AGC waiting in **`P02`**.
+> **Tip:** By default, `dskymatic-studio` resumes straight at **`T-0:30`** with all steps below already completed and the AGC waiting in **`P02`**. Pass `--no-resume` to run the full countdown from `T-5:00`.
 
 | MET | Sim Elapsed | Event |
 | :--- | :--- | :--- |
-| **`T-5:00`** | `0.0 s` | **Cold Start & ISS Turn-On** — Simulation begins on LC-34. The 90-second ISS warm-up sequence starts automatically (`NO ATT` illuminates). Press **`RSET`** on the DSKY right after startup (or if a flashing `02` appears) to clear the initial startup alarm. |
+| **`T-5:00`** | `0.0 s` | **Cold Start & ISS Turn-On (`--no-resume`)** — Simulation begins on LC-34. The 90-second ISS warm-up sequence starts automatically (`NO ATT` illuminates). Press **`RSET`** on the DSKY right after startup (or if a flashing `02` appears) to clear the initial startup alarm. |
 | **`T-4:45` – `T-4:04`** | `15.0 – 56.5 s` | **PAD LOAD Uplink** — Automated uplink of Apollo 7 (`TM-X-62831`) erasable memory parameters to the AGC (`UPLINK ACTY` illuminates). |
 | **`T-3:30`** | `90.6 s` | **ISS Warm-Up Complete** — `NO ATT` extinguishes; the inertial platform is ready for state-vector uplink. |
 | **`T-2:44` – `T-2:10`** | `135.6 – 169.7 s` | **State Vector Uplink** — Launch-pad ECI position and velocity state vector uplinked to the AGC. |
 | **`~T-2:10` – `T-0:30`** | `~170 – 270 s` | **Prelaunch Alignment (`P01` → `P02`)** — Key **`VERB 3 7 ENTR 0 1 ENTR`** on the DSKY to enter **P01** (*Prelaunch Initialization and Alignment*). The ISS erects the FDAI to launch-pad orientation, then the AGC automatically advances to **P02** (*Gyro Compassing*) to await the liftoff discrete. |
-| **`T-0:30`** | `270.0 s` | **`--resume` Entry Point** — Default resume checkpoint: AGC aligned in **`P02`**, ISS locked on inertial reference, vehicle ready on LC-34. |
+| **`T-0:30`** | `270.0 s` | **Default Entry Point (`--resume`)** — Default startup checkpoint: AGC aligned in **`P02`**, ISS locked on inertial reference, vehicle ready on LC-34. |
 | **`T-0:05.0`** | `295.0 s` | **Guidance Reference Release (GRR) & Pad Water Deluge** — Inertial guidance reference released; LC-34 water deluge system starts (visible spray curtain around the pedestal + muffled deluge cascade in cabin audio). |
 | **`T-0:03.0`** | `297.0 s` | **H-1 Engine Start Sequence** — LOX/RP-1 valves open, turbopumps spin up, all 8 Rocketdyne H-1 engines ignite in staggered pairs under hold-down clamps, blazing exhaust blasts out both flame-deflector exits (SE & NW), and high-volume sunlit cauliflower steam clouds billow rapidly across LC-34. |
 

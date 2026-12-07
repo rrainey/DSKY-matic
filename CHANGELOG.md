@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-06
+
+### Fixed
+- **LVDC Orbital Mode (`Apollo-Saturn-IB` submodule updated to `c481edb`)**:
+  - Integrated upstream LVDC orbital fixes: `RA_M2 = 0.0°` orbital Track Local Reference roll preset (Position I down), `chi`-Freeze gimbal capture at `T4+0`, `MSLIM1/MSLIM2` & `T4+BN_5` 10 Hz orbital minor-loop / `MSK5` rate limits, and `±180°` angle wrapping across `lvdc_minor_loop` and `lvdc_chi_to_psi`.
+
+### Changed
+- **Default `--resume` & New `--no-resume` Option** ([`src/modes/studio_main.cpp`](src/modes/studio_main.cpp), [`dskymatic-studio.md`](dskymatic-studio.md), [`scripts/install-linux.sh`](scripts/install-linux.sh)):
+  - `dskymatic-studio` now resumes from `data/saved-state` (`T-30 s` in `P02`) by default when launched with no arguments.
+  - Added `--no-resume` to start cold at `SIM_T = 0.0` (`T-5:00`) with the full ISS warm-up and prelaunch alignment sequence.
+
 ## [1.1.1] - 2026-12-06
 
 ### Changed

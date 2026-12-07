@@ -61,12 +61,12 @@ static int g_win_w = 1200;
 static int g_win_h = 800;
 static std::chrono::steady_clock::time_point g_last_tick;
 
-// --save-state-time / --resume plumbing.  g_save_target_sec < 0 means
-// no save is scheduled.  g_save_last_defer_log is rate-limited stderr
-// output for the CDU-idle deferral.
+// --save-state-time / --resume / --no-resume plumbing.  g_save_target_sec < 0
+// means no save is scheduled.  g_save_resume_file defaults to "saved-state"
+// (T-30 s in P02); pass --no-resume to start cold at SIM_T = 0.0.
 static double g_save_target_sec = -1.0;
 static bool   g_save_force      = false;      // ignore CDU-idle gate (testing)
-static std::string g_save_resume_file;
+static std::string g_save_resume_file = "saved-state";
 static std::chrono::steady_clock::time_point g_save_last_defer_log;
 
 // Overview panel view mode, cycled by 'v'/'V' and selectable via
@@ -1018,22 +1018,27 @@ static void print_usage(const char *argv0) {
     std::fprintf(stderr,
         "usage: %s [SCENE_PATH]\n"
         "           [--view map|visual|downlink]\n"
-        "           [--save-state-time SEC] [--resume FILE] [--max-window]\n"
+        "           [--resume [FILE] | --no-resume]\n"
+        "           [--save-state-time SEC] [--max-window]\n"
         "\n"
         "  --view MODE             Set starting overview panel view:\n"
         "                            map      - Earth map main, 3D visual inset (default)\n"
         "                            visual   - 3D visual main, Earth map inset\n"
         "                            downlink - AGC downlink data view (no inset)\n"
         "                          Press 'V' in-app to cycle map -> visual -> downlink.\n"
+        "  --resume [FILE]         Load a saved state and continue from it.\n"
+        "                          (Enabled by default; FILE defaults to\n"
+        "                          \"saved-state\" at T-30 s in P02.)\n"
+        "                          The ISS turn-on choreography is skipped.\n"
+        "  --no-resume             Start cold at SIM_T = 0.0 (T-5:00) with the\n"
+        "                          full ISS turn-on and prelaunch alignment\n"
+        "                          sequence instead of loading saved-state.\n"
         "  --save-state-time SEC   Save full sim state the first tick on or\n"
         "                          after sim-elapsed SEC seconds when the\n"
         "                          AGC is not driving the IMU CDUs (coarse\n"
         "                          align off, no fine-align axis, inertial\n"
         "                          reference).  Writes saved-state-<ISO8601>\n"
         "                          and exits cleanly.\n"
-        "  --resume [FILE]         Load a saved state and continue from it.\n"
-        "                          FILE defaults to \"saved-state\" (in CWD).\n"
-        "                          The ISS turn-on choreography is skipped.\n"
         "  --save-force            Bypass the CDU-idle save-point gate.  Only\n"
         "                          for testing the plumbing; may produce an\n"
         "                          inconsistent AGC/IMU state on resume.\n"
@@ -1114,6 +1119,8 @@ int main(int argc, char **argv) {
             } else {
                 g_save_resume_file = "saved-state";
             }
+        } else if (std::strcmp(argv[i], "--no-resume") == 0) {
+            g_save_resume_file.clear();
         } else if (std::strcmp(argv[i], "--save-force") == 0) {
             g_save_force = true;
         } else if (std::strcmp(argv[i], "--max-window") == 0) {

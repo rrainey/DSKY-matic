@@ -99,10 +99,10 @@ echo ""
 echo "Installed dskymatic-studio ${VER} to ${INSTALL_DIR}"
 if [[ "$CREATE_SYMLINK" -eq 1 && ":${PATH}:" == *":${BIN_DIR}:"* ]]; then
     echo "Run with:"
-    echo "  dskymatic-studio --resume"
+    echo "  dskymatic-studio"
 else
     echo "Run with:"
-    echo "  ${INSTALL_DIR}/dskymatic-studio --resume"
+    echo "  ${INSTALL_DIR}/dskymatic-studio"
     if [[ "$CREATE_SYMLINK" -eq 1 ]]; then
         echo "(Tip: add ${BIN_DIR} to your PATH to invoke 'dskymatic-studio' directly.)"
     fi
