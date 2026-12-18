@@ -1,3 +1,4 @@
-# Launch Complex 34 Launch Pedestal
+# Launch Complex 34 (LC-34) 3D Model Set
 
-This Launch Complex 34 launch pedestal model (`LC-34-pedestal.obj` / `LC-34-pedestal.mtl`) was originally created by Riley Rainey in 2009 using Blender.
+- **Launch Pedestal (`LC-34-pedestal.obj` / `LC-34-pedestal.mtl`)**: Originally created by Riley Rainey in 2009 using Blender (Autodesk ATF OBJ in cm, scaled and aligned to the pad frame in `vehicle_inset.cpp`).
+- **Launch Complex 34 Environment (`LC-34.mtl`, `LC-34-tower.obj`, `LC-34-arm-*.obj`, `LC-34-ecs.obj`, `LC-34-pad.obj`, `LC-34-arms.json`)**: 1:1 scale parametric OBJ/MTL reconstruction (meters, `+Z` up, aligned to `M_ped`) of the Apollo 7 (AS-205) Launch Umbilical Tower (with inverted-"V" chevron bracing, exterior East-face elevator cab & counterweight raceway, collapsible mesh landing doors, and white-painted propellant/cryo/ECS risers), five hinged swing arms (S-IB, S-IVB aft, IU, SM, and 220' Crew Access Arm with White Room), base ECS equipment shelter, and 430-ft circular concrete pad apron with flame-deflector and MSS rails. Generated from public-domain NASA historical engineering drawings (`75M-13160`, Section A-A, `J75M10701`, Saturn IB Handbook Figure I-2 `C-H 9290-1`) and KSC Apollo 7 archival photography.

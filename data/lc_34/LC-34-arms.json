@@ -1,0 +1,126 @@
+{
+  "coordinate_frame": {
+    "units": "meters",
+    "up_axis": "+Z",
+    "origin": "Launch pedestal hold-down ring XY center at concrete pad ground Z=0",
+    "pedestal_plus_x_true_azimuth_deg": 135.93,
+    "pedestal_plus_y_true_azimuth_deg": 45.93,
+    "tower_center_pad_m": [
+      -2.5149,
+      15.6488,
+      0.0
+    ],
+    "tower_center_true_azimuth_deg": 36.8,
+    "tower_center_distance_m": 15.8496,
+    "tower_height_240ft_m": 73.152,
+    "lightning_mast_tip_m": 94.49,
+    "pad_diameter_m": 131.064
+  },
+  "swing_arms": [
+    {
+      "id": "arm_1_sib",
+      "file": "LC-34-arm-1-sib.obj",
+      "label": "S-IB Forward Stage Umbilical Swing Arm",
+      "pivot_pad_m": [
+        -1.4378,
+        10.9634,
+        33.1
+      ],
+      "connected_dir_xy": [
+        0.130035,
+        -0.991509
+      ],
+      "connected_yaw_deg": -82.528,
+      "arm_length_m": 7.7072,
+      "target_vehicle_radius_m": 3.35,
+      "retract_angle_deg": 78.0,
+      "retract_start_met_sec": 0.0,
+      "retract_duration_sec": 3.6,
+      "parked_retracted_at_t_minus_5min": false
+    },
+    {
+      "id": "arm_2_sivb",
+      "file": "LC-34-arm-2-sivb.obj",
+      "label": "S-IVB Aft Interstage Umbilical Swing Arm",
+      "pivot_pad_m": [
+        -1.4781,
+        11.2141,
+        40.75
+      ],
+      "connected_dir_xy": [
+        0.130679,
+        -0.991425
+      ],
+      "connected_yaw_deg": -82.491,
+      "arm_length_m": 7.9911,
+      "target_vehicle_radius_m": 3.32,
+      "retract_angle_deg": 78.0,
+      "retract_start_met_sec": 0.0,
+      "retract_duration_sec": 3.6,
+      "parked_retracted_at_t_minus_5min": false
+    },
+    {
+      "id": "arm_3_iu",
+      "file": "LC-34-arm-3-iu.obj",
+      "label": "S-IVB Forward / IU Umbilical Swing Arm",
+      "pivot_pad_m": [
+        -1.5345,
+        11.5648,
+        51.45
+      ],
+      "connected_dir_xy": [
+        0.131533,
+        -0.991312
+      ],
+      "connected_yaw_deg": -82.442,
+      "arm_length_m": 8.3162,
+      "target_vehicle_radius_m": 3.35,
+      "retract_angle_deg": 80.0,
+      "retract_start_met_sec": 0.0,
+      "retract_duration_sec": 3.8,
+      "parked_retracted_at_t_minus_5min": false
+    },
+    {
+      "id": "arm_4_sm",
+      "file": "LC-34-arm-4-sm.obj",
+      "label": "Apollo Service Module Umbilical Swing Arm",
+      "pivot_pad_m": [
+        -1.5982,
+        11.9614,
+        63.55
+      ],
+      "connected_dir_xy": [
+        0.132438,
+        -0.991191
+      ],
+      "connected_yaw_deg": -82.389,
+      "arm_length_m": 9.9177,
+      "target_vehicle_radius_m": 2.15,
+      "retract_angle_deg": 82.0,
+      "retract_start_met_sec": 0.0,
+      "retract_duration_sec": 4.0,
+      "parked_retracted_at_t_minus_5min": false
+    },
+    {
+      "id": "arm_5_caa",
+      "file": "LC-34-arm-5-caa.obj",
+      "label": "Apollo Crew Access Arm & White Room (220' Level)",
+      "pivot_pad_m": [
+        -0.1643,
+        10.7906,
+        67.06
+      ],
+      "connected_dir_xy": [
+        0.015223,
+        -0.999884
+      ],
+      "connected_yaw_deg": -89.128,
+      "arm_length_m": 8.8419,
+      "target_vehicle_radius_m": 1.95,
+      "retract_angle_deg": 96.0,
+      "retract_start_met_sec": -2520.0,
+      "retract_duration_sec": 45.0,
+      "parked_retracted_at_t_minus_5min": true
+    }
+  ]
+}

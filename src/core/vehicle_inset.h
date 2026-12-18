@@ -98,9 +98,10 @@ public:
     VehicleInset &operator=(const VehicleInset &) = delete;
 
     /** Load asm_sib.obj, asm_upper.obj, asm_bpc_les.obj, and
-     *  saturn_ib_sa205.mtl (+ grayscale textures) from model_dir, and
-     *  optionally the static LC-34 launch pedestal (LC-34-pedestal.obj /
-     *  LC-34-pedestal.mtl) from pedestal_dir (auto-discovered if empty).
+     *  saturn_ib_sa205.mtl (+ textures) from model_dir, and optionally the
+     *  Launch Complex 34 environment (LC-34-pedestal.obj, LC-34-tower.obj,
+     *  LC-34-arm-*.obj, LC-34-ecs.obj, LC-34-pad.obj, LC-34.mtl) from
+     *  pedestal_dir (auto-discovered if empty).
      *  Must be called with an active OpenGL context.
      *  Returns true if at least the upper stage loaded successfully. */
     bool init(const std::string &model_dir,

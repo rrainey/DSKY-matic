@@ -70,7 +70,28 @@ constexpr float  kPedestalScale          = 0.01f;
 constexpr float  kPedestalCenterX_raw    = 10.759f;
 constexpr float  kPedestalCenterY_raw    = 4.166f;
 constexpr double kPedestalYawCCW_deg     = (44.07-90.0);
-constexpr double kPedestalMaxMet_sec     = 20.0;
+constexpr double kPedestalMaxMet_sec     = 24.0;
+
+// Apollo 7 (SA-205) LC-34 hinged umbilical swing arms & 220' Crew Access Arm
+// (pivots in meters in the aligned M_ped frame; matches data/lc_34/LC-34-arms.json).
+struct Lc34SwingArmSpec {
+    const char *filename;
+    double      pivot_m[3];
+    double      connected_yaw_deg;
+    double      retract_angle_deg;
+    double      retract_start_met_sec;
+    double      retract_duration_sec;
+    bool        parked_retracted;
+};
+
+constexpr size_t kNumLc34Arms = 5;
+constexpr Lc34SwingArmSpec kLc34ArmSpecs[kNumLc34Arms] = {
+    {"LC-34-arm-1-sib.obj",  {-1.4378, 10.9634, 33.10}, -82.528,  78.0,   0.0, 3.6, false},
+    {"LC-34-arm-2-sivb.obj", {-1.4781, 11.2141, 40.75}, -82.491,  78.0,   0.0, 3.6, false},
+    {"LC-34-arm-3-iu.obj",   {-1.5345, 11.5648, 51.45}, -82.442,  80.0,   0.0, 3.8, false},
+    {"LC-34-arm-4-sm.obj",   {-1.5982, 11.9614, 63.55}, -82.389,  82.0,   0.0, 4.0, false},
+    {"LC-34-arm-5-caa.obj",  {-0.1643, 10.7906, 67.06}, -89.128,  96.0, -2520.0, 45.0, true},
+};
 
 // Ullage & LES jettison times post-liftoff (matches saturn_ib_stack.c:
 // Ullage_Jettison T1_sec >= 156.41, LES_Jettison T1_sec >= 163.11)
@@ -641,11 +662,16 @@ struct VehicleInset::Impl {
     VboProcs                                     vbo;
     std::unordered_map<std::string, MaterialRGB> materials;
     std::unordered_map<std::string, MaterialRGB> pedestal_materials;
+    std::unordered_map<std::string, MaterialRGB> lc34_materials;
     MeshAssembly                                 sib;
     MeshAssembly                                 upper;
     MeshAssembly                                 bpc_les;
     MeshAssembly                                 ullage[3];
     MeshAssembly                                 pedestal;
+    MeshAssembly                                 lc34_tower;
+    MeshAssembly                                 lc34_ecs;
+    MeshAssembly                                 lc34_pad;
+    MeshAssembly                                 lc34_arms[kNumLc34Arms];
     double                                       pedestal_height_m = 0.0;
     SibPlume                                     sib_plume;
 
@@ -767,6 +793,7 @@ bool VehicleInset::init(const std::string &model_dir,
     }
 #endif
     bool ok_ped = false;
+    size_t lc34_env_tris = 0;
     if (!ped_dir.empty() && std::filesystem::exists(ped_dir / "LC-34-pedestal.obj")) {
         load_mtl_file((ped_dir / "LC-34-pedestal.mtl").string(),
                       ped_dir.string(), m_impl->pedestal_materials);
@@ -774,13 +801,34 @@ bool VehicleInset::init(const std::string &model_dir,
                                    m_impl->vbo, m_impl->pedestal,
                                    kPedestalScale, /*center_xy_base_z=*/true,
                                    &m_impl->pedestal_height_m);
+
+        // Optional LC-34 launch umbilical tower, animated swing arms, ECS shelter,
+        // and 430-ft circular concrete pad apron (exported in meters in M_ped frame).
+        if (std::filesystem::exists(ped_dir / "LC-34.mtl")) {
+            load_mtl_file((ped_dir / "LC-34.mtl").string(),
+                          ped_dir.string(), m_impl->lc34_materials);
+        }
+        auto load_lc34_part = [&](const char *fname, MeshAssembly &dst) {
+            std::filesystem::path fp = ped_dir / fname;
+            if (std::filesystem::exists(fp)) {
+                if (load_obj_assembly(fp.string(), m_impl->vbo, dst)) {
+                    lc34_env_tris += dst.total_tris;
+                }
+            }
+        };
+        load_lc34_part("LC-34-tower.obj", m_impl->lc34_tower);
+        load_lc34_part("LC-34-ecs.obj",   m_impl->lc34_ecs);
+        load_lc34_part("LC-34-pad.obj",   m_impl->lc34_pad);
+        for (size_t i = 0; i < kNumLc34Arms; ++i) {
+            load_lc34_part(kLc34ArmSpecs[i].filename, m_impl->lc34_arms[i]);
+        }
     }
 
     m_impl->sib_plume.init();
 
     m_impl->ready = ok_upper;
     std::fprintf(stderr,
-        "vehicle_inset: loaded from %s (vbo=%d, mats=%zu, tris: sib=%zu upper=%zu ullage=%zu les=%zu ped=%zu h=%.2fm)\n",
+        "vehicle_inset: loaded from %s (vbo=%d, mats=%zu, tris: sib=%zu upper=%zu ullage=%zu les=%zu ped=%zu lc34_env=%zu h=%.2fm)\n",
         model_dir.c_str(),
         m_impl->vbo.available() ? 1 : 0,
         m_impl->materials.size(),
@@ -789,6 +837,7 @@ bool VehicleInset::init(const std::string &model_dir,
         ull_tris,
         m_impl->bpc_les.total_tris,
         m_impl->pedestal.total_tris,
+        lc34_env_tris,
         m_impl->pedestal_height_m);
 
     if (!ok_sib) std::fprintf(stderr, "vehicle_inset: warning: asm_sib.obj failed to load\n");
@@ -1217,12 +1266,41 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
         }
     }
 
-    // 4d. Static LC-34 launch pedestal: Earth-fixed at the pad.  Cleared from
-    //     the camera view well before MET 20 s, so omitted thereafter.
+    // 4d. Static LC-34 launch complex (pedestal, concrete pad apron, umbilical
+    //     tower, ECS equipment shelter, and 5 hinged swing arms): Earth-fixed at
+    //     the pad; exits camera view cleanly well before MET 24 s.
     if (ped_visible) {
         glPushMatrix();
         glMultMatrixd(M_ped);
         m_impl->draw_assembly(m_impl->pedestal, m_impl->pedestal_materials);
+        if (m_impl->lc34_pad.valid()) {
+            m_impl->draw_assembly(m_impl->lc34_pad, m_impl->lc34_materials);
+        }
+        if (m_impl->lc34_tower.valid()) {
+            m_impl->draw_assembly(m_impl->lc34_tower, m_impl->lc34_materials);
+        }
+        if (m_impl->lc34_ecs.valid()) {
+            m_impl->draw_assembly(m_impl->lc34_ecs, m_impl->lc34_materials);
+        }
+        for (size_t i = 0; i < kNumLc34Arms; ++i) {
+            if (!m_impl->lc34_arms[i].valid()) continue;
+            const auto &arm = kLc34ArmSpecs[i];
+            double swing_deg = 0.0;
+            if (arm.parked_retracted) {
+                // Crew Access Arm retracted well prior to T-5:00
+                swing_deg = arm.retract_angle_deg;
+            } else if (st.liftoff && met_sec > arm.retract_start_met_sec) {
+                double u = (met_sec - arm.retract_start_met_sec) / arm.retract_duration_sec;
+                u = std::max(0.0, std::min(1.0, u));
+                const double ease = u * u * (3.0 - 2.0 * u);  // C1 smoothstep
+                swing_deg = arm.retract_angle_deg * ease;
+            }
+            glPushMatrix();
+            glTranslated(arm.pivot_m[0], arm.pivot_m[1], arm.pivot_m[2]);
+            glRotated(arm.connected_yaw_deg + swing_deg, 0.0, 0.0, 1.0);
+            m_impl->draw_assembly(m_impl->lc34_arms[i], m_impl->lc34_materials);
+            glPopMatrix();
+        }
         glPopMatrix();
     }
 

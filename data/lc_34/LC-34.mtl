@@ -1,0 +1,92 @@
+# NASA Saturn Launch Complex 34 (LC-34) Material Library
+# Apollo 7 (AS-205) Launch Configuration — Authentic KSC 1968 palette
+
+# NASA International Orange / Red-Oxide structural steel (primary tower & crane)
+newmtl LC34_TowerOrange
+Ka 0.280 0.085 0.032
+Kd 0.740 0.215 0.080
+Ks 0.140 0.090 0.070
+Ns 28.0
+d 1.000
+illum 2
+
+# Deeper red-oxide steel for heavy column gussets, hinge yokes, and sub-framing
+newmtl LC34_TowerOrangeDark
+Ka 0.200 0.060 0.024
+Kd 0.560 0.160 0.060
+Ks 0.100 0.065 0.050
+Ns 22.0
+d 1.000
+illum 2
+
+# Galvanized steel grating, elevator enclosure siding, handrails, floodlight poles
+newmtl LC34_SteelGalv
+Ka 0.260 0.270 0.280
+Kd 0.630 0.650 0.670
+Ks 0.220 0.220 0.230
+Ns 44.0
+d 1.000
+illum 2
+
+# Dark structural steel (rails, cables, hoist machinery, umbilical hoses, hatches)
+newmtl LC34_SteelDark
+Ka 0.100 0.105 0.112
+Kd 0.240 0.250 0.265
+Ks 0.180 0.180 0.190
+Ns 38.0
+d 1.000
+illum 2
+
+# Bright insulated aluminum / cryogenic & ECS riser ductwork
+newmtl LC34_PipeSilver
+Ka 0.320 0.330 0.340
+Kd 0.790 0.810 0.830
+Ks 0.280 0.280 0.290
+Ns 62.0
+d 1.000
+illum 2
+
+# White-painted propellant, cryogenic loading, and ECS risers on tower exterior
+newmtl LC34_PipeWhite
+Ka 0.380 0.382 0.385
+Kd 0.920 0.925 0.920
+Ks 0.160 0.160 0.160
+Ns 32.0
+d 1.000
+illum 2
+
+# Apollo White Room environmental chamber & clean ECS equipment enclosures
+newmtl LC34_WhiteRoom
+Ka 0.360 0.360 0.352
+Kd 0.900 0.900 0.880
+Ks 0.100 0.100 0.100
+Ns 20.0
+d 1.000
+illum 2
+
+# Weathered Cape Canaveral reinforced concrete apron (430-ft circular pad)
+newmtl LC34_ConcretePad
+Ka 0.240 0.236 0.224
+Kd 0.590 0.580 0.550
+Ks 0.025 0.025 0.025
+Ns 6.0
+d 1.000
+illum 2
+
+# Blast-scorched flame deflector concrete corridor & heavy foundations
+newmtl LC34_ConcreteDark
+Ka 0.145 0.145 0.142
+Kd 0.350 0.345 0.338
+Ks 0.020 0.020 0.020
+Ns 6.0
+d 1.000
+illum 2
+
+# Safety yellow deck curbs, bollards, crane warning accents
+newmtl LC34_HazardYellow
+Ka 0.320 0.255 0.040
+Kd 0.860 0.690 0.110
+Ks 0.080 0.080 0.050
+Ns 18.0
+d 1.000
+illum 2
