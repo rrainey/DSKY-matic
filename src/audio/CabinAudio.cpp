@@ -421,7 +421,8 @@ struct CabinAudio::Impl {
             fire_thump(108.0, 38.0, 0.14, 0.65 * gains[CabinChannel::RetroUllage], 0.35);
         }
         if (!prev_les_jett && st.les_jettison) {
-            fire_thump(115.0, 40.0, 0.18, 0.75 * gains[CabinChannel::RetroUllage], 0.35);
+            // LES tower release: 4 frangible bolts (2 squibs each) right above CM
+            fire_thump(115.0, 40.0, 0.18, 2.25 * gains[CabinChannel::RetroUllage], 0.35);
         }
         if (!prev_sivb_ign && st.sivb_ign) {
             fire_thump(66.0, 32.0, 0.12, 0.42 * gains[CabinChannel::J2Burn], 0.25);

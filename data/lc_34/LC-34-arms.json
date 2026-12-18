@@ -54,7 +54,7 @@
       "connected_yaw_deg": -82.491,
       "arm_length_m": 7.9911,
       "target_vehicle_radius_m": 3.32,
-      "retract_angle_deg": 78.0,
+      "retract_angle_deg": -78.0,
       "retract_start_met_sec": 0.0,
       "retract_duration_sec": 3.6,
       "parked_retracted_at_t_minus_5min": false
@@ -75,7 +75,7 @@
       "connected_yaw_deg": -82.442,
       "arm_length_m": 8.3162,
       "target_vehicle_radius_m": 3.35,
-      "retract_angle_deg": 80.0,
+      "retract_angle_deg": -80.0,
       "retract_start_met_sec": 0.0,
       "retract_duration_sec": 3.8,
       "parked_retracted_at_t_minus_5min": false
@@ -96,7 +96,7 @@
       "connected_yaw_deg": -82.389,
       "arm_length_m": 9.9177,
       "target_vehicle_radius_m": 2.15,
-      "retract_angle_deg": 82.0,
+      "retract_angle_deg": -82.0,
       "retract_start_met_sec": 0.0,
       "retract_duration_sec": 4.0,
       "parked_retracted_at_t_minus_5min": false

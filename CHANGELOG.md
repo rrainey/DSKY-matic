@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.4] - 2026-12-18
+
+### Fixed
+- **LC-34 Swing Arm Retraction Directions** ([`src/core/vehicle_inset.cpp`](src/core/vehicle_inset.cpp), [`data/lc_34/LC-34-arms.json`](data/lc_34/LC-34-arms.json)):
+  - Bottommost S-IB umbilical arm (`+78°`) and Crew Access Arm (`+96°`) retract counterclockwise when viewed from above; S-IVB (`-78°`), IU (`-80°`), and SM (`-82°`) umbilical arms now retract clockwise.
+
+### Changed
+- **Louder LES Jettison Pyrotechnic Squibs** ([`src/audio/CabinAudio.cpp`](src/audio/CabinAudio.cpp)):
+  - Tripled the LES separation squib activation amplitude (`0.75` → `2.25`) to reflect the proximity of the four dual-squib frangible bolts to the Command Module crew cabin.
+
+## [1.1.3] - 2026-12-17
+
+### Added
+- **1:1 Scale LC-34 Launch Complex** ([`src/core/vehicle_inset.cpp`](src/core/vehicle_inset.cpp), `data/lc_34/`):
+  - Added the Launch Umbilical Tower, five animated swing arms, base ECS equipment shelter, and 430-ft concrete pad apron.
+
 ## [1.1.2] - 2026-12-06
 
 ### Fixed
