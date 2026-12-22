@@ -1,9 +1,9 @@
-# Launch Complex 34 Saturn I/IB launch pedestal — uniform flat gray.
+# Launch Complex 34 Saturn I/IB launch pedestal — weathered dark steel/concrete.
 
 newmtl Steel_-_Satin
-Ka 0.500 0.500 0.500
-Kd 0.500 0.500 0.500
-Ks 0.000 0.000 0.000
-Ns 1.0
+Ka 0.160 0.160 0.162
+Kd 0.385 0.385 0.390
+Ks 0.040 0.040 0.040
+Ns 10.0
 d 1.000
-illum 1
+illum 2

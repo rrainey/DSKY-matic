@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.5] - 2026-12-21
+
+### Added
+- **Real-Time Directional Sun Shadow Mapping & GLSL 1.20 PBR Pipeline** ([`src/core/vehicle_inset.cpp`](src/core/vehicle_inset.cpp)):
+  - Added a `2048×2048` `GL_DEPTH_COMPONENT24` shadow FBO with adaptive, texel-snapped orthographic light frustums (`±90 m` on LC-34 pad, tightening to `±42 m` in ascent and `±32 m` in orbit) and 9-tap rotated Poisson-disk PCF with slope-aware normal-offset bias. All opaque assemblies — Saturn IB, LC-34 umbilical tower, 5 animated swing arms, pedestal, ECS shelter, concrete apron, detachable ullage casings, and LES — cast real-time shadows.
+  - Replaced fixed-function Gouraud shading with per-pixel Cook-Torrance GGX microfacet specular, Schlick Fresnel metallic reflections, linear sRGB lighting, ACES filmic tone mapping, and subtle world-space procedural grain on untextured LC-34 concrete/pedestal surfaces (with automatic fixed-function fallback when GLSL/FBO is unavailable).
+  - Added altitude-aware hemisphere fill and orbital nadir **Earthshine** bounce, per-pixel dynamic plume bounce lighting (`H-1`/retrorockets and `ullage`/`J-2`), and a vertical atmospheric Rayleigh sky + horizon-dip + orbital-eclipse starfield backdrop shader.
+
+### Changed
+- **1968 Apollo 7 LC-34 Material & Shadow-Contrast Calibration** ([`data/lc_34/LC-34.mtl`](data/lc_34/LC-34.mtl), [`data/lc_34/LC-34-pedestal.mtl`](data/lc_34/LC-34-pedestal.mtl), [`src/core/vehicle_inset.cpp`](src/core/vehicle_inset.cpp)):
+  - Calibrated `LC34_TowerOrange`/`LC34_TowerOrangeDark` to weathered deep red-oxide steel, toned down `LC34_WhiteRoom`, `LC34_PipeWhite`, `LC34_PipeSilver`, `LC34_SteelGalv`, and the launch pedestal (`Steel_-_Satin`) to match 1968 Apollo 7 LC-34 film photography, and lowered ambient fill for realistic sunlit-vs-shadowed contrast on the vehicle and launch complex.
+
 ## [1.1.4] - 2026-12-18
 
 ### Fixed
