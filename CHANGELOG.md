@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.6] - 2026-12-23
+
+### Fixed
+- **Smooth Liftoff Transition & Plant J2 Gravity (`Apollo-Saturn-IB` submodule updated to `3746e5f`)**:
+  - Rewired `S_IB_Stage.q_ECI_0` from sim-epoch (`t = 0`) to live `On_Pad.q_ECI`, eliminating the `1.253°` attitude snap, `8.95 m/s` ECI velocity kick (`+7.86 m/s` up, `−4.27 m/s` south), and `0.60°` camera jump at liftoff.
+  - Fixed inverted J2 gravity `Mux` axis ordering and scalar `Bias2` vector collapse in all three plant `Earth_Gravity_Model` subsystems (`On_Pad`, `S_IB_Stage`, `S_IVB_Stage`), collapsing LVDC-vs-plant navigation drift at SECO from `18.19 m/s` / `5.66 km` to `0.38 m/s` / `246 m` and closing the TM-X-62831 S-IVB cutoff altitude residual to `−0.16 km`.
+
+### Changed
+- **Regenerated Default Prelaunch Save State** ([`data/saved-state`](data/saved-state)):
+  - Rebuilt `data/saved-state` at `T−30 s` (`sim_t ≈ 270 s`, AGC in P02 after state-vector uplink) against the updated `Apollo-Saturn-IB` plant ABI (`sizeof(saturn_ib_stack_signals_t) = 21632`).
+
 ## [1.1.5] - 2026-12-21
 
 ### Added
