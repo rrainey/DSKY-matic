@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.7] - 2026-12-24
+
+### Fixed
+- **IMU Prelaunch Zero & Coarse-Align Misalignment (`Apollo-Saturn-IB` submodule updated to `43a2fa7`)**:
+  - Zeroed live IMU resolver angles (`m_dIMU_OGA/IGA/MGAResolver_deg`) inside `SaturnIBStack::ResetCDUInternalState()` so the end-of-tick `m_qECItoSM` rebuild no longer overwrites the freshly-zeroed stable member with stale pre-zero angles.
+  - Seeded `m_vCoarseAlignCommand_deg` from the live resolvers (wrapped to `[-180°, 180°)`) on the `0 → 1` `CoarseAlignEnable` edge so `IMUCOARS`'s relative `(THETAD − CDU)` delta commands reach the target gimbal angles accurately, fixed the missing `else` on the negative coarse-align fast-rate branch, and tightened `dMaxSlowCoarseError_deg` from `0.07°` to `0.01°` (~1 CDU LSB).
+  - Eliminated the `~0.52°` pre-liftoff stable-member tilt, reducing AGC `P11` navigation altitude drift at SECO from `−12.6 km` (`−6.8 NM`) to `−288 m` (`−0.16 NM`) and radial velocity error from `−39.1 m/s` to `−0.21 m/s` (leaving only the expected `~0.55 NM` WGS-84 ellipsoid vs. Colossus fixed-`RPAD` difference).
+
+### Changed
+- **Regenerated Default Prelaunch Save State** ([`data/saved-state`](data/saved-state)):
+  - Rebuilt `data/saved-state` at `T−30 s` (`sim_t ≈ 270 s`, AGC in P02 after state-vector uplink, CDU-idle) with the fixed IMU alignment (`OGA = 152.03°`, `IGA = 89.98°`, `MGA = 0.02°`).
+
 ## [1.1.6] - 2026-12-23
 
 ### Fixed
