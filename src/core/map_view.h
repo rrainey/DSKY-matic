@@ -56,6 +56,11 @@ public:
     void toggle_views_swapped();
     bool views_swapped() const;
 
+    /** Show or hide the lower-right inset subwindow (toggled via 'I'). */
+    void set_inset_visible(bool visible);
+    void toggle_inset_visible();
+    bool inset_visible() const;
+
     /** Push one trajectory sample.  sim_elapsed_sec is monotonic.
      *  Position is in Earth-fixed (ECEF) geographic coordinates — same
      *  frame as the GSHHG land / coastline data, so samples project to

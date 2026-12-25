@@ -542,6 +542,7 @@ static void draw_stroke_text(float x, float y, float cell_h, const char *s,
 struct MapView::Impl {
     bool loaded        = false;
     bool views_swapped = false;
+    bool inset_visible = true;
 
     TriBuf  land;
     TriBuf  lakes;
@@ -712,6 +713,18 @@ void MapView::toggle_views_swapped() {
 
 bool MapView::views_swapped() const {
     return m_impl->views_swapped;
+}
+
+void MapView::set_inset_visible(bool visible) {
+    m_impl->inset_visible = visible;
+}
+
+void MapView::toggle_inset_visible() {
+    m_impl->inset_visible = !m_impl->inset_visible;
+}
+
+bool MapView::inset_visible() const {
+    return m_impl->inset_visible;
 }
 
 bool MapView::init(const std::string &data_dir) {
@@ -899,8 +912,8 @@ void MapView::render(float x_scene, float y_scene, float w_scene, float h_scene,
     }
 
     // 3. Lower-right 1/6 inset just above the timeline: 3D vehicle by default,
-    //    or Earth map when swapped via 'V'.
-    if (have_vehicle) {
+    //    or Earth map when swapped via 'V' (hideable via 'I').
+    if (have_vehicle && m_impl->inset_visible) {
         const float inset_margin = 10.0f;
         const float inset_bottom = tl_y + 18.0f;  // clears timeline ticks (tl_y + 8)
         float inset_side = std::sqrt(static_cast<float>(px_w) *

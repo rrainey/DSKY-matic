@@ -99,6 +99,7 @@ All keyboard commands are **case-insensitive** and work while the `dskymatic-stu
 | Key | Action |
 | :---: | :--- |
 | **`V`** | **Cycle Views (`map` → `visual` → `downlink`)** — Cycles the main right-hand panel between the **map view** (Earth ground track main, 3D visual view in the inset), the **visual view** (3D Saturn IB / LC-34 main, Earth map in the inset), and the **downlink view** (decoded AGC telemetry, with no inset displayed). MET, Altitude, Velocity, and the launch timeline bar stay in their fixed positions when switching between `map` and `visual`. |
+| **`I`** | **Toggle Inset Subwindow** — Shows or hides the lower-right inset subwindow (the 3D visual inset in **map view**, or the Earth map inset in **visual view**). The visibility state persists when cycling views with **`V`**. |
 | **`A`** | **Toggle CM Cabin Audio Mixer** — Opens or closes the interactive OpenGL audio mixer overlay over the right-hand panel. Drag sliders to tune **Master Gain**, all 9 procedural cabin sound channels, and **DSKY Relays** volume in real time; watch live green activity LEDs; click **`TEST`** on flight-phase or transient channels to audition them on demand; or use **`MUTE`**, **`STOP TESTS`**, **`DEFAULTS`**, and **`LOG VALUES`** (prints the current gain values to `stderr`). |
 | **`Q`** / **`Esc`** | **Quit** — Exits `dskymatic-studio`. |
 

@@ -86,10 +86,12 @@ static void apply_studio_view(StudioView v, bool log = true) {
     if (log) {
         switch (v) {
             case StudioView::Map:
-                std::fprintf(stderr, "view: main=map inset=visual\n");
+                std::fprintf(stderr, "view: main=map inset=%s\n",
+                             g_map.inset_visible() ? "visual" : "hidden");
                 break;
             case StudioView::Visual:
-                std::fprintf(stderr, "view: main=visual inset=map\n");
+                std::fprintf(stderr, "view: main=visual inset=%s\n",
+                             g_map.inset_visible() ? "map" : "hidden");
                 break;
             case StudioView::Downlink:
                 std::fprintf(stderr, "view: main=downlink inset=none\n");
@@ -1006,6 +1008,11 @@ static void key(unsigned char c, int, int) {
         apply_studio_view(next, true);
         glutPostRedisplay();
     }
+    if (c == 'i' || c == 'I') {
+        g_map.toggle_inset_visible();
+        std::fprintf(stderr, "inset: %s\n", g_map.inset_visible() ? "visible" : "hidden");
+        glutPostRedisplay();
+    }
 #ifdef DSKYMATIC_AUDIO
     if (c == 'a' || c == 'A') {
         g_audio_mixer.toggle();
@@ -1026,6 +1033,7 @@ static void print_usage(const char *argv0) {
         "                            visual   - 3D visual main, Earth map inset\n"
         "                            downlink - AGC downlink data view (no inset)\n"
         "                          Press 'V' in-app to cycle map -> visual -> downlink.\n"
+        "                          Press 'I' in-app to show/hide the inset subwindow.\n"
         "  --resume [FILE]         Load a saved state and continue from it.\n"
         "                          (Enabled by default; FILE defaults to\n"
         "                          \"saved-state\" at T-30 s in P02.)\n"
