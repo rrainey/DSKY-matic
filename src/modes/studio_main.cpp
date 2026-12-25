@@ -233,15 +233,19 @@ static void update_fdai_from_sim() {
 
     // Error wipers: similar linear translate, different span (constants
     // from FDAI.cpp {Roll,Pitch,Yaw}Error).  Error values are in
-    // normalized units (-1..+1 = full deflection).
+    // normalized units (-1..+1 = full deflection), clamped so wipers
+    // never leave the FDAI face.
     constexpr float kErrXSpan = 319.22f - 250.34f;
     constexpr float kErrYSpan = 317.41f - 247.44f;
+    auto clamp_err = [](double v) {
+        return static_cast<float>(std::max(-1.0, std::min(1.0, v)));
+    };
     if (g_roll_err_wiper)
-        g_roll_err_wiper->dynamic_translate.x  = kErrXSpan * static_cast<float>(err_deg.x);
+        g_roll_err_wiper->dynamic_translate.x  = kErrXSpan * clamp_err(err_deg.x);
     if (g_pitch_err_wiper)
-        g_pitch_err_wiper->dynamic_translate.y = kErrYSpan * static_cast<float>(err_deg.y);
+        g_pitch_err_wiper->dynamic_translate.y = kErrYSpan * clamp_err(err_deg.y);
     if (g_yaw_err_wiper)
-        g_yaw_err_wiper->dynamic_translate.x   = kErrXSpan * static_cast<float>(err_deg.z);
+        g_yaw_err_wiper->dynamic_translate.x   = kErrXSpan * clamp_err(err_deg.z);
 
 #if 0
     static int frame = 0;

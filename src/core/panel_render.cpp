@@ -334,12 +334,25 @@ void render_node(const Scene &scene, const SceneNode &node) {
     if (node.flashing && g_blink_off) return;
 
     // the original panel uses absolute placement -- Groups don't translate their
-    // children.  Only apply Location for leaf drawable objects.
-    bool xform = (node.kind == NodeKind::Polygon
-                  || node.kind == NodeKind::Sphere
-                  || node.kind == NodeKind::TextBox
-                  || node.kind == NodeKind::Component);
-    if (xform) apply_transform(node);
+    // children by static Location.  Apply full Location+Rotation+DynamicTranslate
+    // for leaf/component objects; for Groups, apply DynamicTranslate alone so
+    // grouped moving elements (e.g. FDAI Roll/Pitch/YawErrorWiper) translate.
+    const bool xform = (node.kind == NodeKind::Polygon
+                        || node.kind == NodeKind::Sphere
+                        || node.kind == NodeKind::TextBox
+                        || node.kind == NodeKind::Component);
+    const bool group_dyn = (node.kind == NodeKind::Group
+                            && (node.dynamic_translate.x != 0.0f
+                                || node.dynamic_translate.y != 0.0f
+                                || node.dynamic_translate.z != 0.0f));
+    if (xform) {
+        apply_transform(node);
+    } else if (group_dyn) {
+        glPushMatrix();
+        glTranslatef(node.dynamic_translate.x,
+                     node.dynamic_translate.y,
+                     node.dynamic_translate.z);
+    }
     switch (node.kind) {
         case NodeKind::Polygon:
             if (!g_render_spheres_only) draw_polygon(scene, node);
@@ -368,7 +381,7 @@ void render_node(const Scene &scene, const SceneNode &node) {
         default: break;
     }
     for (const auto &c : node.children) render_node(scene, *c);
-    if (xform) glPopMatrix();
+    if (xform || group_dyn) glPopMatrix();
 }
 
 void render_scene(const Scene &scene) {

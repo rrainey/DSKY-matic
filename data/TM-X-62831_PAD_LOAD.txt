@@ -343,24 +343,27 @@ V21N02E
 03075E 07044E E  # WEIGHT/G — Vehicle weight (= MASS)
 
 # --- POLYNUM (03261–03277) — P11 open-loop pitch polynomial (15 words); PL
-03261E 00005E E  # POLYNUM — P11 open-loop pitch polynomial (15 words); PL
-03262E 77777E E
-03263E 47314E E
-03264E 00026E E
-03265E 21213E E
-03266E 00573E E
-03267E 11306E E
-03270E 77256E E
-03271E 63275E E
-03272E 00000E E
-03273E 00000E E
-03274E 00000E E
-03275E 00000E E
-03276E 00000E E
+# Degree-6 least-squares fit (scaled 32 rev, T = 100*(t-10)/2^14) to the
+# TM-X-62831 Appendix B 3-segment LVDC pitch program (10..143 s; max |Horner| = 0.587).
+03261E 00005E E  # POLYNUM — degree-1 = 5 (6th-degree TM-X-62831 pitch fit)
+03262E 77777E E  # A0 = -0.0000187855
+03263E 66114E E
+03264E 00057E E  # A1 = +0.0029105247
+03265E 25750E E
+03266E 77620E E  # A2 = -0.0068323508
+03267E 41702E E
+03270E 05073E E  # A3 = +0.1598687703
+03271E 11216E E
+03272E 60254E E  # A4 = -0.4894715275
+03273E 57746E E
+03274E 22626E E  # A5 = +0.5873294677
+03275E 31625E E
+03276E 67676E E  # A6 = -0.2540046289
+03277E 54327E E
 
-# --- SATRLRT (03300–03301) — Saturn roll rate for P11; PL
+# --- SATRLRT (03300–03301) — Saturn roll rate for P11; PL (1.000 deg/s = 1/36000 rev/cs, TM-X-62831)
 03300E 00000E E  # SATRLRT — Saturn roll rate for P11; PL
-03301E 12144E E
+03301E 16441E E
 
 # --- RPSTART (03302–03302) — Pitch/roll start time after liftoff; PL
 03302E 01750E E  # RPSTART — Pitch/roll start time after liftoff; PL
@@ -385,10 +388,12 @@ V21N02E
 01263E 30655E E  # PADLONG — pad longitude (override)
 01264E 62253E E
 
-# --- AZIMUTH (02400–02401) — CSM +Z vs north on pad (rev B-1)
-# AZIMUTH ≈ -80 deg (CSM); LV pad orientation 100 deg would be 10707 if loading LV frame
-02400E 30707E E  # AZIMUTH — CSM +Z on pad; LV 100 deg-true, CSM 180 from LV +Z
-02401E 43434E E
+# --- AZIMUTH (02400–02401) — CSM +Z vs north on pad (rev B-0, signed [-0.5, +0.5))
+# AZIMUTH = -80.00 deg (-2/9 rev = 70707 43433); MUST be negative so P11's
+# ROLL = LAUNCHAZ - AZIMUTH - 0.5 + SATRLRT*T crosses 0 at rollout completion
+# (encoding +280 deg shifts ROLL by -1 rev and breaks RLTST's sign-change check).
+02400E 70707E E  # AZIMUTH — CSM +Z on pad (-80 deg; LV 100 deg-true, CSM 180 from LV +Z)
+02401E 43433E E
 
 # --- LATITUDE (02402–02403) — Launch-pad latitude
 02402E 02422E E  # LATITUDE
