@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.9] - 2026-12-25
+
+### Fixed
+- **FDAI Center Indicator Z-Order** ([`data/panel/fdai.json`](data/panel/fdai.json), [`data/textures/FDAI-01.png`](data/textures/FDAI-01.png)):
+  - Separated the static gull-wing reference from `OuterCase` into its own `GullWingReference` polygon at exact original coordinates.
+  - Reordered FDAI center layers closest-to-furthest from the astronaut: glass cover (`AttitudeBallDarkerFilter`, framed by `OuterCase`), roll/pitch/yaw error wiper arms, static gull-wing reference, roll indexer, and eight-ball, preserving the rate indicator Z-order.
+- **FDAI Error Wipers & P11 Pad Load Calibration (`Apollo-Saturn-IB` submodule updated to `43fff4d`)**:
+  - Enabled `dynamic_translate` on `NodeKind::Group` in `panel_render.cpp` so the grouped FDAI error wipers animate, zeroed CDU error counters when `CHAN12 BIT6` drops, and calibrated `GetFDAIState()` error needles to `±16.875°` (`±384` pulses).
+  - Aligned `AZIMUTH` (`-80°`), `SATRLRT` (`1.0°/s`), and degree-6 `POLYNUM` pitch-polynomial coefficients in [`data/TM-X-62831_PAD_LOAD.txt`](data/TM-X-62831_PAD_LOAD.txt) to the TM-X-62831 Saturn IB S-IB trajectory and regenerated [`data/saved-state`](data/saved-state).
+
+## [1.1.8] - 2026-12-25
+
+### Added
+- **Inset Window Visibility Toggle**: Pressing `I`/`i` in `dskymatic-studio` toggles the inset subwindow visibility.
+
+### Changed
+- **FDAI Eight-Ball Visuals**: Scaled the FDAI eight-ball 15% smaller for realistic viewing distance and updated [`data/textures/sphere-rotated.png`](data/textures/sphere-rotated.png) / [`data/textures/sphere.svg`](data/textures/sphere.svg) from artifact photos.
+
 ## [1.1.7] - 2026-12-24
 
 ### Fixed
