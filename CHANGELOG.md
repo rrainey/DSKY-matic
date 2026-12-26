@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.10] - 2026-12-26
+
+### Changed
+- **LC-34 Launch Pad & Umbilical Tower Structural Refinements** ([`data/lc_34/`](data/lc_34), [`src/core/vehicle_inset.cpp`](src/core/vehicle_inset.cpp)):
+  - Recolored the LC-34 flame deflector in [`data/lc_34/LC-34-pedestal.obj`](data/lc_34/LC-34-pedestal.obj) and [`data/lc_34/LC-34-pedestal.mtl`](data/lc_34/LC-34-pedestal.mtl) with matte black ablative refractory coating on the central wedge (`FlameDeflector_AblativeBlack`) and zinc-chromate yellow structural side panels/supports (`FlameDeflector_ChromateYellow`).
+  - Replaced the open lower tower base (`0'–27'`) in [`data/lc_34/LC-34-tower.obj`](data/lc_34/LC-34-tower.obj) with a 27-foot tall four-wall reinforced concrete base (`LC34_ConcreteWall` in [`data/lc_34/LC-34.mtl`](data/lc_34/LC-34.mtl)) matching the concrete pedestal deck elevation, seating all four tapered steel corner columns atop the `27'` concrete base.
+  - Added the separate built-up double-web (`II` section) swing-arm support column running from the `80'` level to the `240'` level parallel to the front tower corner column (per NASA `75M-13160` Detail B & side elevation), tied back every `10'` with a `70'→80'` underside knee-brace, and re-mounted Arms 1–4 (`LC-34-arm-1..4*.obj`, [`data/lc_34/LC-34-arms.json`](data/lc_34/LC-34-arms.json), and `kLc34ArmSpecs` in [`src/core/vehicle_inset.cpp`](src/core/vehicle_inset.cpp)) directly onto this beam.
+
 ## [1.1.9] - 2026-12-25
 
 ### Fixed

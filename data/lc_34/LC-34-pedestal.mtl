@@ -7,3 +7,21 @@ Ks 0.040 0.040 0.040
 Ns 10.0
 d 1.000
 illum 2
+
+# Black ablative refractory coating at center of flame deflector wedge
+newmtl FlameDeflector_AblativeBlack
+Ka 0.032 0.032 0.034
+Kd 0.068 0.068 0.072
+Ks 0.025 0.025 0.028
+Ns 8.0
+d 1.000
+illum 2
+
+# Chromate yellow structural side panels and supports of flame deflector
+newmtl FlameDeflector_ChromateYellow
+Ka 0.255 0.205 0.045
+Kd 0.720 0.585 0.115
+Ks 0.075 0.070 0.040
+Ns 18.0
+d 1.000
+illum 2

@@ -82,6 +82,15 @@ Ns 6.0
 d 1.000
 illum 2
 
+# Poured reinforced concrete tower base walls (27-ft square bunker matching pedestal)
+newmtl LC34_ConcreteWall
+Ka 0.175 0.174 0.170
+Kd 0.435 0.432 0.422
+Ks 0.030 0.030 0.030
+Ns 8.0
+d 1.000
+illum 2
+
 # Safety yellow deck curbs, bollards, crane warning accents
 newmtl LC34_HazardYellow
 Ka 0.280 0.225 0.036

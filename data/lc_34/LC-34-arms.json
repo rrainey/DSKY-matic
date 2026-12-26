@@ -22,16 +22,16 @@
       "file": "LC-34-arm-1-sib.obj",
       "label": "S-IB Forward Stage Umbilical Swing Arm",
       "pivot_pad_m": [
-        -1.4378,
-        10.9634,
+        -1.3213,
+        10.3643,
         33.1
       ],
       "connected_dir_xy": [
-        0.130035,
-        -0.991509
+        0.126462,
+        -0.991972
       ],
-      "connected_yaw_deg": -82.528,
-      "arm_length_m": 7.7072,
+      "connected_yaw_deg": -82.735,
+      "arm_length_m": 7.0981,
       "target_vehicle_radius_m": 3.35,
       "retract_angle_deg": 78.0,
       "retract_start_met_sec": 0.0,
@@ -43,16 +43,16 @@
       "file": "LC-34-arm-2-sivb.obj",
       "label": "S-IVB Aft Interstage Umbilical Swing Arm",
       "pivot_pad_m": [
-        -1.4781,
-        11.2141,
+        -1.3616,
+        10.615,
         40.75
       ],
       "connected_dir_xy": [
-        0.130679,
-        -0.991425
+        0.127228,
+        -0.991874
       ],
-      "connected_yaw_deg": -82.491,
-      "arm_length_m": 7.9911,
+      "connected_yaw_deg": -82.691,
+      "arm_length_m": 7.382,
       "target_vehicle_radius_m": 3.32,
       "retract_angle_deg": -78.0,
       "retract_start_met_sec": 0.0,
@@ -64,16 +64,16 @@
       "file": "LC-34-arm-3-iu.obj",
       "label": "S-IVB Forward / IU Umbilical Swing Arm",
       "pivot_pad_m": [
-        -1.5345,
-        11.5648,
+        -1.4179,
+        10.9657,
         51.45
       ],
       "connected_dir_xy": [
-        0.131533,
-        -0.991312
+        0.12824,
+        -0.991743
       ],
-      "connected_yaw_deg": -82.442,
-      "arm_length_m": 8.3162,
+      "connected_yaw_deg": -82.632,
+      "arm_length_m": 7.707,
       "target_vehicle_radius_m": 3.35,
       "retract_angle_deg": -80.0,
       "retract_start_met_sec": 0.0,
@@ -85,16 +85,16 @@
       "file": "LC-34-arm-4-sm.obj",
       "label": "Apollo Service Module Umbilical Swing Arm",
       "pivot_pad_m": [
-        -1.5982,
-        11.9614,
+        -1.4817,
+        11.3623,
         63.55
       ],
       "connected_dir_xy": [
-        0.132438,
-        -0.991191
+        0.129309,
+        -0.991604
       ],
-      "connected_yaw_deg": -82.389,
-      "arm_length_m": 9.9177,
+      "connected_yaw_deg": -82.57,
+      "arm_length_m": 9.3085,
       "target_vehicle_radius_m": 2.15,
       "retract_angle_deg": -82.0,
       "retract_start_met_sec": 0.0,
