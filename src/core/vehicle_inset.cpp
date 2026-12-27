@@ -1744,6 +1744,18 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
     plume_st.sun_dir_body[1] = dot(R_sib_active.col1, sun_eci);
     plume_st.sun_dir_body[2] = dot(R_sib_active.col2, sun_eci);
 
+    // Local geodetic vertical (+up) and geographic East unit vectors in S-IB body
+    // coordinates for 82 F / 70 F dewpoint ambient condensation, 20 kt E wind, & ice.
+    V3 local_east = cross({0.0, 0.0, 1.0}, r_eci);
+    if (length(local_east) < 1e-3) local_east = {0.0, 1.0, 0.0};
+    local_east = normalize(local_east);
+    plume_st.up_dir_body[0]   = dot(R_sib_active.col0, up_hat);
+    plume_st.up_dir_body[1]   = dot(R_sib_active.col1, up_hat);
+    plume_st.up_dir_body[2]   = dot(R_sib_active.col2, up_hat);
+    plume_st.east_dir_body[0] = dot(R_sib_active.col0, local_east);
+    plume_st.east_dir_body[1] = dot(R_sib_active.col1, local_east);
+    plume_st.east_dir_body[2] = dot(R_sib_active.col2, local_east);
+
     UpperPlumeState upper_plume_st;
     upper_plume_st.met_sec            = met_sec;
     upper_plume_st.liftoff            = st.liftoff;
@@ -1773,13 +1785,20 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
 
     PlumeBounceLight bl1{};
     V3 bl1_world{0.0, 0.0, 0.0};
+    auto smoothstep_d = [](double e0, double e1, double x) {
+        double t = std::max(0.0, std::min(1.0, (x - e0) / (e1 - e0)));
+        return t * t * (3.0 - 2.0 * t);
+    };
     if (sib_visible) {
         bl1 = SibPlume::compute_bounce_light(plume_st);
         if (bl1.active) {
             bl1_world = t_sib_active + R_sib_active.mul({bl1.pos_body[0], bl1.pos_body[1], bl1.pos_body[2]});
-            if (ped_visible && h_above_pad_m < 45.0) {
-                // Broaden pad flame glow so the tower, swing arms, and concrete apron light up dramatically
-                bl1.radius_m = std::max(bl1.radius_m, 34.0f);
+            if (ped_visible) {
+                // Smoothly broaden nozzle plume light near LC-34 and taper gracefully
+                // well past 73 m tower clearance (no abrupt step cliff at 45 m).
+                const double pad_rad_w = 1.0 - smoothstep_d(45.0, 320.0, h_above_pad_m);
+                bl1.radius_m = std::max(bl1.radius_m,
+                                        static_cast<float>(14.0 + 34.0 * pad_rad_w));
             }
         }
     }
@@ -1787,6 +1806,25 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
     V3 bl2_world{0.0, 0.0, 0.0};
     if (bl2.active) {
         bl2_world = sivb_center_shift + R_upper.mul({bl2.pos_body[0], bl2.pos_body[1], bl2.pos_body[2]});
+    } else if (ped_visible && sib_visible && bl1.active) {
+        // Extended luminous H-1 exhaust-column floodlight: the blazing ~40 m
+        // sea-level plume continues illuminating the 73 m umbilical tower,
+        // swing arms, pedestal, and pad apron for many seconds after tower clear.
+        const double col_open = 0.35 + 0.65 * smoothstep_d(0.0, 28.0, h_above_pad_m);
+        const double col_fade = 1.0 - smoothstep_d(55.0, 400.0, h_above_pad_m);
+        const float  col_gain = static_cast<float>(0.72 * col_open * col_fade);
+        if (col_gain > 0.005f) {
+            const double d_col = std::min(24.0, 0.65 * h_above_pad_m);
+            bl2.active      = true;
+            bl2.pos_body[0] = static_cast<float>(bl1.pos_body[0] - d_col);
+            bl2.pos_body[1] = 0.0f;
+            bl2.pos_body[2] = 0.0f;
+            bl2.color[0]    = bl1.color[0] * col_gain * 1.04f;
+            bl2.color[1]    = bl1.color[1] * col_gain * 0.88f;
+            bl2.color[2]    = bl1.color[2] * col_gain * 0.68f;
+            bl2.radius_m    = 105.0f;
+            bl2_world = t_sib_active + R_sib_active.mul({bl2.pos_body[0], bl2.pos_body[1], bl2.pos_body[2]});
+        }
     }
 
     // Unified opaque scene draw helper — drives BOTH the 2048x2048 directional
@@ -1911,10 +1949,10 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
         V3     sh_ctr{0.0, 0.0, 0.0};
         double sh_half = 42.0;
         double sh_depth = 160.0;
-        if (ped_visible && h_above_pad_m < 45.0) {
-            sh_ctr   = t_ped + pad_up_vec * 32.0;
-            sh_half  = 90.0;   // covers full 82m tower + rocket + 430-ft concrete pad + full shadow throw
-            sh_depth = 210.0;
+        if (ped_visible && h_above_pad_m < 115.0) {
+            sh_ctr   = t_ped + pad_up_vec * (32.0 + 0.50 * h_above_pad_m);
+            sh_half  = 90.0 + 0.20 * h_above_pad_m;   // keeps full tower + rising rocket in shadow map until tower exits frame
+            sh_depth = 230.0;
         } else if (sib_visible && st.stage_sep) {
             sh_half  = 58.0;
             sh_depth = 180.0;
@@ -2176,6 +2214,9 @@ void VehicleInset::render(int vp_x, int vp_y, int vp_w, int vp_h,
     if (sib_visible) {
         glPushMatrix();
         glMultMatrixd(M_sib_active);
+        if (!st.stage_sep && st.altitude_m < 9500.0) {
+            m_impl->sib_plume.render_cryo_effects(vp_x, vp_y, vp_w, vp_h, plume_st);
+        }
         m_impl->sib_plume.render(vp_x, vp_y, vp_w, vp_h, plume_st);
         glPopMatrix();
     }

@@ -56,9 +56,15 @@ struct SibPlumeState {
 
     // Camera position and sun direction expressed in S-IB body coordinates
     // (meters / unit vector).
-    double cam_pos_body[3] = {0.0, 190.0, 0.0};
-    double sun_dir_body[3] = {1.0, 0.0, 0.0};
-    float  sun_vis         = 1.0f;
+    double cam_pos_body[3]  = {0.0, 190.0, 0.0};
+    double sun_dir_body[3]  = {1.0, 0.0, 0.0};
+    // Local geodetic vertical (+up) and geographic East unit vectors in S-IB
+    // body coordinates (for 82 F / 70 F dewpoint ambient condensation, 20 kt
+    // easterly surface wind drift, negative cold-air buoyancy, and ballistic
+    // tumbling ice chunks shedding from the S-IB LOX & S-IVB tanks).
+    double up_dir_body[3]   = {1.0, 0.0, 0.0};
+    double east_dir_body[3] = {0.0, 1.0, 0.0};
+    float  sun_vis          = 1.0f;
 };
 
 struct PadPlumeState {
@@ -141,6 +147,14 @@ public:
      *  (caller must have S-IB body ModelView matrix active). */
     void render(int vp_x, int vp_y, int vp_w, int vp_h,
                 const SibPlumeState &st) const;
+
+    /** Render humid ambient-air cryogenic condensation clouds (82 F / 70 F
+     *  dewpoint, 20 kt easterly surface wind -> ascent boundary-layer &
+     *  trailing condensation veil) and 3D tumbling shedding ice sheets from
+     *  the S-IB white LOX tanks and S-IVB stage (caller must have S-IB body
+     *  ModelView matrix active). */
+    void render_cryo_effects(int vp_x, int vp_y, int vp_w, int vp_h,
+                             const SibPlumeState &st) const;
 
     /** Render active S-IVB ullage motors and J-2 cryogenic startup/mainstage/
      *  SECO plume (caller must have S-IVB upper-stage ModelView matrix active). */

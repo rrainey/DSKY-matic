@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.11] - 2026-12-26
+
+### Added
+- **Saturn IB Cryogenic Ambient Condensation & Shedding Ice** ([`src/core/sib_plume.h`](src/core/sib_plume.h), [`src/core/sib_plume.cpp`](src/core/sib_plume.cpp), [`src/core/vehicle_inset.cpp`](src/core/vehicle_inset.cpp)):
+  - Added GLSL volumetric cryogenic condensation (Pass 7) calibrated to Oct 11, 1968 LC-34 launch conditions (82 °F ambient, 70 °F dewpoint, 20 kt Easterly wind), emitting cold vapor strictly from the four white S-IB LOX tanks (leaving the four alternating black RP-1 tanks dry) plus the S-IVB tank/vent, transitioning into trailing boundary-layer condensation ribbons and an aft mist veil during ascent.
+  - Added a dedicated GLSL shader and 6-DoF ballistic tumbling 3D ice-flake particle pool (`render_cryo_effects`) shedding frost plates with sublimating vapor streaks exclusively after H-1 engine ignition (`T-2.95 s`), driven by acoustic shock, liftoff vibration, gravity, vehicle acceleration, crosswind, and slipstream drag.
+
+### Changed
+- **Extended Smooth S-IB Engine Pad & Tower Illumination** ([`src/core/vehicle_inset.cpp`](src/core/vehicle_inset.cpp), [`src/core/sib_plume.cpp`](src/core/sib_plume.cpp)):
+  - Removed the abrupt `h_above_pad_m < 45.0 m` cutoff cliff on `bl1.radius_m` (replacing it with a smooth `48 m → 14 m` taper over `45–320 m`) and added a wide-area lower H-1 exhaust-column floodlight (`bl2`, `radius_m = 105 m`) tracking the incandescent plume pillar well past 73.15 m tower clearance (~2×+ illumination span).
+  - Extended the LC-34 pad/tower directional sun shadow frustum smoothly to `h < 115 m` so tower shadows remain intact until the tower exits the viewport.
+  - Broadened LC-34 pad steam-cloud firelight underlighting (`Pass 6`) using distance to the ascending vertical H-1 exhaust column segment and aligned the pad-cloud render cutoff to `MET 24.0 s`.
+
 ## [1.1.10] - 2026-12-26
 
 ### Changed

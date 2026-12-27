@@ -23,9 +23,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace dskymatic {
 
@@ -473,7 +475,15 @@ uniform float u_pad_deluge;  // 0..1 water deluge curtain intensity (T-5 s+)
 uniform float u_pad_h;       // vehicle height above hold-down plane [m]
 uniform float u_pad_tau;     // seconds since H-1 ignition (MET + 3.0 s)
 
-uniform float u_pass_mode;   // 0=H1, 1=Retro, 2=Ullage, 3=J-2, 4=LES, 5=APS, 6=LC-34 Pad
+// Ambient air condensation uniforms (82 F / 70 F dewpoint, 20 kt E wind -> climb)
+uniform vec3  u_cryo_flow;     // relative airflow vector past rocket in S-IB body [m/s]
+uniform vec3  u_cryo_wind_dir; // unit downwind surface drift vector (West + slight sink)
+uniform float u_cryo_humid;    // 0..1 atmospheric moisture factor vs altitude
+uniform float u_cryo_burst;    // 0..1 acoustic frost-dust / boil-off surge at ignition
+uniform float u_cryo_fire;     // 0..1 active H-1 plume firelight under-illumination
+uniform float u_cryo_mach;     // vehicle Mach number (subtle transonic vapor collar)
+
+uniform float u_pass_mode;   // 0=H1, 1=Retro, 2=Ullage, 3=J-2, 4=LES, 5=APS, 6=Pad, 7=Cryo
 
 // --- Fast 3D hash & smooth value noise (no uint ops -> GLSL 1.20 safe) ---
 
@@ -621,6 +631,88 @@ void eval_aps_jet(vec3 p, vec3 npos, vec3 ndir, float level,
     emit_sum += col * (level * 1.35 * rw * aw * (0.86 + 0.28 * tn) * flicker);
 }
 
+// Evaluate ambient condensation contribution from one exact S-IB outer white LOX tank
+// (70-inch Redstone-derived tank, radius 0.889 m, X = 5.4 .. 23.9 m).
+// Only the 4 white LOX tanks produce cryogenic frost & condensation; the 4 alternating
+// black RP-1 tanks stay ambient-temperature and dry.
+void eval_sib_lox_tank_cond(vec3 p, vec2 t_ctr, vec3 w_dir, float pad_w, float ascent_w,
+                            float flow_spd, float burst_k,
+                            inout float dens_pad, inout float dens_asc, inout vec3 n_accum) {
+    // 1. Pad / low-speed downwind condensation plume driven by 20 kt Easterly breeze
+    //    (drifting West + parabolically sinking from negative cold-air buoyancy)
+    if (pad_w > 0.005 && p.x > 0.5 && p.x < 26.8) {
+        // Project point relative to LOX tank cylinder onto downwind drift axis w_dir
+        float x_cl = clamp(p.x, 5.6, 23.8);
+        vec3  src  = vec3(x_cl, t_ctr.x, t_ctr.y);
+        vec3  rel  = p - src;
+        float d_w  = dot(rel, w_dir);
+        if (d_w > -0.95 && d_w < 11.2) {
+            vec3  perp  = rel - w_dir * max(0.0, d_w);
+            float r_p   = length(perp.yz);
+            float d_pos = max(0.0, d_w);
+            float u_d   = clamp(d_pos / 9.8, 0.0, 1.0);
+
+            // Multi-scale curling turbulence advected downwind at 20 kt (~10.3 m/s)
+            vec3  adv  = w_dir * mod(u_time * max(7.0, min(flow_spd, 18.0)), 512.0);
+            vec3  np   = (p - adv) * vec3(0.32, 0.38, 0.38) + vec3(0.0, t_ctr.x * 0.9, t_ctr.y * 0.9);
+            float n1   = fbm3(np);
+            float n2   = fbm3(np * 2.25 + vec3(5.3, 11.7, 3.1));
+            float n3   = fbm3(np * 4.10 + vec3(13.7, 2.9, 8.3));
+            float puff = 0.50 * n1 + 0.34 * n2 + 0.16 * n3;
+
+            // Organic turbulent vertical edge + parabolic cold-air droop
+            float droop   = 0.030 * d_pos * d_pos;
+            float x_turb  = (n1 - 0.48) * (2.4 + 6.5 * u_d) + (n2 - 0.48) * (1.2 + 2.8 * u_d);
+            float x_src   = p.x - w_dir.x * d_pos + droop + x_turb;
+            float x_env   = smoothstep(4.2, 9.5, x_src) * (1.0 - smoothstep(17.5, 24.4, x_src));
+            // Plume billows outward & breaks into wispy curls downwind (1/2 reach)
+            float r_plume = (0.92 + 1.65 * pow(u_d, 0.72) + 0.50 * burst_k) * (0.72 + 0.56 * puff);
+            float nr      = r_p / r_plume;
+            float wall_out = smoothstep(0.76, 1.02, length(p.yz - t_ctr));
+            if (nr < 1.35 && x_env > 0.01) {
+                float w_r    = exp(-2.1 * nr * nr) * (1.0 - smoothstep(0.72, 1.35, nr));
+                float w_d    = smoothstep(-0.85, 0.55, d_w) * pow(1.0 - u_d, 1.65);
+                // Higher threshold farther downwind so plumes break into curling wisps!
+                float thr0   = mix(0.28, 0.46, u_d);
+                float billow = smoothstep(thr0, thr0 + 0.30, puff);
+                float d_c    = pad_w * x_env * wall_out * w_r * w_d * billow * (0.72 + 0.95 * burst_k);
+                dens_pad    += d_c;
+                n_accum     += normalize(perp + vec3(0.28, 0.0, 0.0) + vec3(0.0, 1e-4, 0.0)) * d_c;
+            }
+        }
+    }
+
+    // 2. Ascent boundary-layer condensation ribbon clinging to each white LOX tank
+    //    (streaming aft along -X, thickening downward toward aft skirt & fins)
+    if (ascent_w > 0.005 && p.x > 0.8 && p.x < 24.6) {
+        vec2  dp_yz = p.yz - t_ctr;
+        float r_t   = length(dp_yz);
+        if (r_t > 0.80 && r_t < 3.40) {
+            // Distance aft from top of LOX tank (0 at X=24.0 -> 1 at X=4.0)
+            float s_aft = clamp((24.0 - p.x) / 20.0, 0.0, 1.0);
+            // Exposed exterior arc of the white LOX tank (r_cyl > 2.35 m)
+            float ext_w = smoothstep(2.30, 2.98, length(p.yz));
+            // Boundary layer grows from 0.35 m near top to 1.85 m turbulent sheath near fins
+            float bl_th = 0.36 + 1.55 * pow(s_aft, 0.72);
+            float dr    = (r_t - 0.885) / bl_th;
+            if (dr > -0.15 && dr < 1.35 && ext_w > 0.01) {
+                float adv_x = mod(u_time * clamp(u_airspeed, 24.0, 280.0) * 0.19, 512.0);
+                // Silky axially-stretched turbulent vapor streaks (matching Apollo 7 Tracking E-38!)
+                vec3  sp = vec3(p.x * 0.11 + adv_x, dp_yz.x * 0.85, dp_yz.y * 0.85);
+                float sn = fbm3(sp);
+                float sf = fbm3(sp * 2.35 + vec3(3.1, 7.9, 13.7));
+                float streak = smoothstep(0.24, 0.64, 0.62 * sn + 0.38 * sf);
+                float rw = smoothstep(-0.12, 0.14, dr) * exp(-1.95 * max(0.0, dr) * max(0.0, dr))
+                         * (1.0 - smoothstep(0.72, 1.35, dr));
+                float aw = smoothstep(24.4, 21.5, p.x) * (0.42 + 0.78 * pow(s_aft, 0.52));
+                float d_c = ascent_w * ext_w * rw * aw * streak * 1.85;
+                dens_asc += d_c;
+                n_accum  += normalize(vec3(0.14, dp_yz.x, dp_yz.y) + vec3(0.0, 1e-4, 0.0)) * d_c;
+            }
+        }
+    }
+}
+
 void main() {
     vec2 uv  = (gl_FragCoord.xy - u_vp.xy) / u_vp.zw;
     vec2 ndc = uv * 2.0 - 1.0;
@@ -649,7 +741,7 @@ void main() {
     float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 
     const int MAX_STEPS = 72;
-    int   n_steps   = (u_pass_mode > 5.5) ? 72 : 52;
+    int   n_steps   = (u_pass_mode > 6.5) ? 60 : ((u_pass_mode > 5.5) ? 72 : 52);
     float march_len = t_end - t_start;
     float ds = march_len / float(n_steps);
 
@@ -1213,7 +1305,7 @@ void main() {
             eval_aps_jet(p, vec3(30.6781,  0.0000, -3.7706), vec3(0.0,  0.0, -1.0), u_aps_m3.x, adv_aps, flicker, emit);
             eval_aps_jet(p, vec3(30.8051, -0.3099, -3.5370), vec3(0.0, -1.0,  0.0), u_aps_m3.y, adv_aps, flicker, emit);
             eval_aps_jet(p, vec3(30.5511,  0.3099, -3.5370), vec3(0.0,  1.0,  0.0), u_aps_m3.z, adv_aps, flicker, emit);
-        } else {
+        } else if (u_pass_mode < 6.5) {
             // =============================================================
             // PASS 6: LC-34 Liftoff Ground Plume, Flame Deflector Exhaust,
             //         & Water Deluge Steam (in exact LC-34 pedestal frame:
@@ -1228,8 +1320,8 @@ void main() {
                 float sx   = (p.x >= 0.0) ? 1.0 : -1.0;
                 float tau  = max(0.0, u_pad_tau);
                 // Deflector impingement strongest at hold-down & early liftoff
-                float imp  = u_pad_th / (1.0 + pow(max(0.0, u_pad_h) / 18.0, 1.85));
-                float fade_out = 1.0 - smoothstep(14.5, 22.5, tau);
+                float imp  = u_pad_th / (1.0 + pow(max(0.0, u_pad_h) / 26.0, 1.75));
+                float fade_out = 1.0 - smoothstep(16.0, 25.5, tau);
 
                 // 1. Water Deluge Spray Curtain (T-5 s -> flashes to steam on ignition)
                 if (u_pad_deluge > 0.01 && rxy < 7.8 && p.z < 11.2) {
@@ -1339,11 +1431,14 @@ void main() {
                         vec3 sunlit_col = mix(vec3(0.93, 0.88, 0.80), vec3(0.99, 0.98, 0.96), h_top);
                         vec3 steam_col  = mix(shadow_col, sunlit_col, clamp(sun_k * 0.85 + 0.22 * h_top, 0.0, 1.0));
 
-                        // Rich warm fiery orange-amber underlighting deep inside the trench & base
-                        float d_core = length(vec3(max(0.0, ax - 18.0), ay, max(0.0, p.z - 4.0)));
-                        float d_rkt  = length(vec3(p.x, p.y, p.z - (u_pad_h + 6.5)));
-                        float fire_ill = imp / (1.0 + (d_core * d_core) / 460.0)
-                                       + u_pad_th * 0.70 / (1.0 + (d_rkt * d_rkt) / 380.0);
+                        // Rich warm fiery orange-amber underlighting from both the
+                        // deflector trench and the ~30 m ascending H-1 exhaust pillar
+                        float d_core  = length(vec3(max(0.0, ax - 18.0), ay, max(0.0, p.z - 4.0)));
+                        float z_plume = clamp(p.z, max(4.0, u_pad_h - 22.0), u_pad_h + 6.5);
+                        float d_rkt   = length(vec3(p.x, p.y, p.z - z_plume));
+                        float rkt_h_fade = 1.0 - smoothstep(120.0, 360.0, u_pad_h);
+                        float fire_ill = imp / (1.0 + (d_core * d_core) / 560.0)
+                                       + u_pad_th * rkt_h_fade * 0.85 / (1.0 + (d_rkt * d_rkt) / 1850.0);
                         fire_ill = clamp(fire_ill, 0.0, 1.0);
                         vec3 fire_tint = mix(vec3(0.96, 0.35, 0.07), vec3(1.00, 0.68, 0.24),
                                              clamp(fire_ill * 1.15, 0.0, 1.0));
@@ -1354,6 +1449,191 @@ void main() {
                         if (fire_ill > 0.08) {
                             emit += fire_tint * (fire_ill * cloud_d * 0.12 * flicker);
                         }
+                    }
+                }
+            }
+        } else {
+            // =============================================================
+            // PASS 7: Humid Ambient Air Cryogenic Condensation Clouds
+            //         (Oct 11, 1968 LC-34: 82 F, 70 F dewpoint, 20 kt E wind)
+            //         - Pad/liftoff: wind-blown cold vapor plumes off ONLY the
+            //           4 white S-IB LOX tanks + S-IVB LOX/LH2 tank & vents
+            //         - Ascent: boundary-layer condensation ribbons hugging the
+            //           4 S-IB LOX tanks + S-IVB + trailing aft mist veil
+            //           wrapping outside the H-1 exhaust plume
+            // =============================================================
+            float r_cyl  = length(p.yz);
+            float pad_w  = 1.0 - smoothstep(10.0, 48.0, u_airspeed);
+            float asc_w  = smoothstep(3.5, 28.0, u_airspeed);
+            float f_spd  = length(u_cryo_flow);
+            vec3  w_dir  = normalize(u_cryo_wind_dir + vec3(1e-5, 0.0, 0.0));
+
+            // Exclude solid rocket body interior (S-IB/S-IVB R ~ 3.26..3.30 m)
+            float outside_hull = (p.x > 1.3 && p.x < 43.2)
+                                 ? smoothstep(2.98, 3.26, r_cyl)
+                                 : 1.0;
+
+            // Smooth fade near AABB boundaries so box edges never clip harshly
+            vec3  ed_c = min(p - u_box_min, u_box_max - p);
+            float box_f = smoothstep(0.0, 3.2, min(min(ed_c.x, ed_c.y), ed_c.z));
+
+            if (outside_hull > 0.01 && box_f > 0.01 && u_cryo_humid > 0.01) {
+                float dens_pad = 0.0;
+                float dens_asc = 0.0;
+                vec3  n_accum  = vec3(0.0);
+
+                // --- (A) Exact 4 S-IB White Outer LOX Tanks (+67.5, +157.5, -112.5, -22.5 deg) ---
+                eval_sib_lox_tank_cond(p, vec2( 0.909,  2.194), w_dir, pad_w, asc_w, f_spd, u_cryo_burst, dens_pad, dens_asc, n_accum);
+                eval_sib_lox_tank_cond(p, vec2(-2.194,  0.909), w_dir, pad_w, asc_w, f_spd, u_cryo_burst, dens_pad, dens_asc, n_accum);
+                eval_sib_lox_tank_cond(p, vec2(-0.909, -2.194), w_dir, pad_w, asc_w, f_spd, u_cryo_burst, dens_pad, dens_asc, n_accum);
+                eval_sib_lox_tank_cond(p, vec2( 2.194, -0.909), w_dir, pad_w, asc_w, f_spd, u_cryo_burst, dens_pad, dens_asc, n_accum);
+
+                // --- (B) S-IVB Cryogenic Tank (X = 31.8..39.3 m, R = 3.30 m) ---
+                //     Internally foam-insulated LH2 upper half -> lighter frost/mist;
+                //     lower LOX bulkhead & interstage umbilical vents (X ~ 32.0..35.2 m)
+                //     produce a distinct sunlit white condensation plume & vent streamer.
+                if (pad_w > 0.005 && p.x > 26.5 && p.x < 42.0) {
+                    float x_s4 = clamp(p.x, 31.8, 39.2);
+                    vec3  rel4 = p - vec3(x_s4, 0.0, 0.0);
+                    float d_w4 = dot(rel4, w_dir);
+                    if (d_w4 > -1.2 && d_w4 < 10.5) {
+                        vec3  perp4 = rel4 - w_dir * max(0.0, d_w4);
+                        float d_p4  = max(0.0, d_w4);
+                        float u_d4  = clamp(d_p4 / 9.5, 0.0, 1.0);
+                        vec3  adv4  = w_dir * mod(u_time * max(6.5, min(f_spd, 18.0)), 512.0);
+                        vec3  np4   = (p - adv4) * vec3(0.32, 0.36, 0.36) + vec3(19.3, 4.1, 8.7);
+                        float n4a   = fbm3(np4);
+                        float n4b   = fbm3(np4 * 2.2 + vec3(2.1, 9.3, 5.7));
+                        float puff4 = 0.58 * n4a + 0.42 * n4b;
+                        float r_p4  = (3.42 + 1.45 * pow(u_d4, 0.78)) * (0.76 + 0.48 * puff4);
+                        float nr4   = length(perp4.yz) / r_p4;
+                        float x_orig = p.x - w_dir.x * d_p4 + 0.028 * d_p4 * d_p4 + (n4a - 0.48) * (1.6 + 4.2 * u_d4);
+                        // Stronger on aft S-IVB LOX bulkhead (31.8..35.0), lighter on LH2 barrel
+                        float s4_ax = smoothstep(31.0, 32.8, x_orig) * (1.0 - smoothstep(37.2, 39.8, x_orig))
+                                    * mix(0.85, 0.38, smoothstep(34.2, 36.8, x_orig));
+                        if (nr4 < 1.30 && s4_ax > 0.01) {
+                            float w_r4 = exp(-2.2 * nr4 * nr4) * (1.0 - smoothstep(0.75, 1.30, nr4));
+                            float w_d4 = smoothstep(-0.8, 1.1, d_w4) * pow(1.0 - u_d4, 1.65);
+                            float t4   = mix(0.30, 0.48, u_d4);
+                            float d4   = pad_w * s4_ax * outside_hull * w_r4 * w_d4 * smoothstep(t4, t4 + 0.28, puff4) * 0.62;
+                            dens_pad += d4;
+                            n_accum  += normalize(perp4 + vec3(0.25, 0.0, 0.0) + vec3(0.0, 1e-4, 0.0)) * d4;
+                        }
+                    }
+
+                    // Crisp S-IVB / interstage umbilical vent streamer (1/2 dissipation reach)
+                    vec3  vent_pos = vec3(32.9, 0.0, 0.0) + normalize(vec3(0.0, w_dir.y, w_dir.z) + vec3(0.0, 1e-4, 0.0)) * 3.32;
+                    vec3  v_rel    = p - vent_pos;
+                    float v_d      = dot(v_rel, w_dir);
+                    if (v_d > -0.3 && v_d < 8.0) {
+                        vec3  v_perp = v_rel - w_dir * max(0.0, v_d);
+                        float v_u    = clamp(max(0.0, v_d) / 7.5, 0.0, 1.0);
+                        vec3  v_adv  = w_dir * mod(u_time * 12.5, 512.0);
+                        float vn     = fbm3((p - v_adv) * 0.52 + vec3(7.1, 13.3, 2.9));
+                        float v_rad  = (0.38 + 1.25 * pow(v_u, 0.72)) * (0.76 + 0.48 * vn);
+                        float v_nr   = length(v_perp) / v_rad;
+                        if (v_nr < 1.25) {
+                            float dv = pad_w * exp(-2.4 * v_nr * v_nr) * smoothstep(-0.2, 0.45, v_d)
+                                     * pow(1.0 - v_u, 1.35) * smoothstep(0.24, 0.62, vn) * 1.25;
+                            dens_pad += dv;
+                            n_accum  += normalize(v_perp + vec3(0.25, 0.0, 0.0) + vec3(0.0, 1e-4, 0.0)) * dv;
+                        }
+                    }
+                }
+
+                // S-IVB ascent boundary-layer mist streaming aft over interstage (X = 39.2 -> 21.5)
+                if (asc_w > 0.005 && p.x > 21.5 && p.x < 39.6 && r_cyl > 3.22 && r_cyl < 5.15) {
+                    float s4_aft = clamp((39.3 - p.x) / 17.8, 0.0, 1.0);
+                    float bl4    = 0.34 + 1.15 * pow(s4_aft, 0.76);
+                    float dr4    = (r_cyl - 3.30) / bl4;
+                    if (dr4 > -0.10 && dr4 < 1.30) {
+                        float adv4x = mod(u_time * clamp(u_airspeed, 24.0, 280.0) * 0.18, 512.0);
+                        vec3  sp4   = vec3(p.x * 0.11 + adv4x, p.y * 0.52, p.z * 0.52);
+                        float sn4   = fbm3(sp4);
+                        float sf4   = fbm3(sp4 * 2.2 + vec3(6.7, 2.3, 11.1));
+                        float st4   = smoothstep(0.26, 0.66, 0.62 * sn4 + 0.38 * sf4);
+                        float rw4   = smoothstep(-0.08, 0.16, dr4) * exp(-2.0 * max(0.0, dr4) * max(0.0, dr4))
+                                    * (1.0 - smoothstep(0.70, 1.30, dr4));
+                        float aw4   = smoothstep(39.5, 36.2, p.x) * smoothstep(21.5, 25.0, p.x);
+                        float d4a   = asc_w * rw4 * aw4 * st4 * 1.05;
+                        dens_asc += d4a;
+                        n_accum  += normalize(vec3(0.12, p.y, p.z) + vec3(0.0, 1e-4, 0.0)) * d4a;
+                    }
+                }
+
+                // --- (C) Ascent Trailing Aft Condensation Veil (X = 7.0 -> -18.5 m, 1/2 reach) ---
+                if (asc_w > 0.005 && p.x < 7.0 && p.x > -18.5) {
+                    float d_aft = max(0.0, 6.2 - p.x);
+                    float u_aft = clamp(d_aft / 23.0, 0.0, 1.0);
+                    float drift_k = clamp(10.0 / max(12.0, u_airspeed), 0.0, 0.45);
+                    vec2  p_shift = p.yz - w_dir.yz * (d_aft * drift_k * 0.35);
+                    float r_sh    = length(p_shift);
+
+                    // Annular cold-vapor sheath: hollowed inside blazing H-1 exhaust core
+                    float r_in  = mix(2.45, 2.05, u_aft);
+                    float r_out = 4.75 + 3.8 * pow(u_aft, 0.76);
+                    if (r_sh > r_in * 0.72 && r_sh < r_out * 1.25) {
+                        float adv_v = mod(u_time * clamp(u_airspeed, 24.0, 280.0) * 0.145, 512.0);
+                        vec3  vp    = vec3(p.x * 0.11 + adv_v, p_shift.x * 0.30, p_shift.y * 0.30);
+                        float vn1   = fbm3(vp);
+                        float vn2   = fbm3(vp * 2.25 + vec3(11.3, 3.7, 17.1));
+                        float vpuff = 0.56 * vn1 + 0.44 * vn2;
+
+                        // Preserve 4 LOX-tank azimuthal lobes near the fins, mixing to full ring aft
+                        float ang   = atan(p_shift.y, p_shift.x);
+                        float lobe4 = 0.5 + 0.5 * cos(4.0 * (ang + 0.3927)); // peaks at -22.5, +67.5, +157.5, -112.5 deg
+                        float az_w  = mix(0.42 + 0.58 * lobe4, 1.0, smoothstep(0.0, 0.52, u_aft));
+
+                        float r_mid = mix(3.60, 4.85, pow(u_aft, 0.72));
+                        float r_sig = (1.25 + 1.95 * pow(u_aft, 0.78)) * (0.76 + 0.48 * vpuff);
+                        float dr_v  = (r_sh - r_mid) / r_sig;
+                        float hollow = smoothstep(r_in * 0.75, r_in * 1.25, r_sh);
+                        float rw_v  = exp(-1.45 * dr_v * dr_v) * hollow;
+                        float aw_v  = smoothstep(7.0, 2.0, p.x) * pow(1.0 - u_aft, 1.08);
+                        float bill  = smoothstep(0.24, 0.64, vpuff);
+
+                        float d_veil = asc_w * az_w * rw_v * aw_v * bill * 1.95;
+                        dens_asc += d_veil;
+                        n_accum  += normalize(vec3(-0.08, p_shift.x, p_shift.y) + vec3(0.0, 1e-4, 0.0)) * d_veil;
+                    }
+                }
+
+                // --- (D) Subtle Transonic Expansion Vapor Collar (Mach 0.88 .. 1.06) ---
+                float mach_k = smoothstep(0.86, 0.97, u_cryo_mach) * (1.0 - smoothstep(1.00, 1.10, u_cryo_mach));
+                if (mach_k > 0.01 && p.x > 40.5 && p.x < 47.0 && r_cyl > 2.5 && r_cyl < 6.8) {
+                    float dm_x = (p.x - 43.4) / 1.55;
+                    float dm_r = (r_cyl - 4.15) / 1.25;
+                    float mn   = fbm3(vec3(p.x * 0.35 + mod(u_time * 40.0, 512.0), p.y * 0.5, p.z * 0.5));
+                    float dm   = mach_k * exp(-2.2 * dm_x * dm_x - 2.0 * dm_r * dm_r)
+                               * smoothstep(2.9, 3.4, r_cyl) * (0.55 + 0.45 * mn) * 0.55;
+                    dens_asc += dm;
+                    n_accum  += normalize(vec3(0.25, p.y, p.z) + vec3(0.0, 1e-4, 0.0)) * dm;
+                }
+
+                float total_d = (dens_pad * 0.88 + dens_asc * 1.45) * u_cryo_humid * box_f;
+                if (total_d > 0.003) {
+                    vec3  n_est = normalize(n_accum + vec3(0.0, 1e-4, 0.0));
+                    float sun_d = clamp(0.45 + 0.55 * dot(n_est, u_sun_body), 0.0, 1.0);
+                    // Bright isotropic/forward Mie scatter in pure white cold water-droplet mist
+                    float cos_v = dot(rd, u_sun_body);
+                    float fwd_s = 0.25 * pow(max(0.0, cos_v), 2.5);
+                    float lit_k = clamp((0.28 + 0.72 * sun_d + fwd_s) * (0.42 + 0.58 * u_sun_vis), 0.0, 1.15);
+
+                    vec3  shad_col = vec3(0.64, 0.71, 0.82);   // crisp bright Florida sky shadow
+                    vec3  sun_col  = vec3(1.00, 1.00, 1.00);   // luminous pure-white cold vapor
+                    vec3  vap_col  = mix(shad_col, sun_col, clamp(lit_k, 0.0, 1.0));
+
+                    // Warm orange-amber H-1 plume underlighting on inner/lower aft mist
+                    float fire_d = length(vec3(p.x + 3.5, p.y, p.z));
+                    float fire_k = u_cryo_fire * smoothstep(20.0, 2.5, p.x)
+                                 / (1.0 + (fire_d * fire_d) / 220.0);
+                    vec3  fire_c = vec3(1.00, 0.56, 0.18);
+                    vap_col      = mix(vap_col, fire_c, clamp(fire_k * 0.62, 0.0, 0.68));
+
+                    sigma += total_d * 0.24;
+                    scat  += vap_col;
+                    if (fire_k > 0.05) {
+                        emit += fire_c * (fire_k * total_d * 0.075 * flicker);
                     }
                 }
             }
@@ -1416,6 +1696,117 @@ static void draw_box_geometry(const float bmin[3], const float bmax[3]) {
     glEnd();
 }
 
+// =========================================================================
+// GLSL 1.20 Crystalline 3D Tumbling Ice-Sheet & Sublimation-Streak Shader
+// =========================================================================
+
+static const char *kIceVertShaderSrc = R"GLSL(
+#version 120
+varying vec3 v_pos_body;
+varying vec3 v_nrm_body;
+varying vec4 v_meta; // r=alpha, g=is_vapor_streak(0/1), b=glint_seed, a=frost_rough
+
+void main() {
+    v_pos_body = gl_Vertex.xyz;
+    v_nrm_body = gl_Normal;
+    v_meta     = gl_Color;
+    gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+}
+)GLSL";
+
+static const char *kIceFragShaderSrc = R"GLSL(
+#version 120
+uniform vec3  u_cam_body;
+uniform vec3  u_sun_body;
+uniform float u_sun_vis;
+uniform float u_fire_lvl;   // 0..1 active H-1 plume firelight glow
+
+varying vec3 v_pos_body;
+varying vec3 v_nrm_body;
+varying vec4 v_meta;
+
+void main() {
+    float alpha    = v_meta.r;
+    float is_vapor = v_meta.g;
+    if (alpha < 0.01) discard;
+
+    vec3 V = normalize(u_cam_body - v_pos_body);
+    vec3 L = normalize(u_sun_body);
+
+    // Warm orange-amber H-1 plume firelight illuminating undersides near engines
+    float fire_d = length(vec3(v_pos_body.x + 2.5, v_pos_body.y, v_pos_body.z));
+    float fire_k = u_fire_lvl * smoothstep(26.0, 2.0, v_pos_body.x)
+                 / (1.0 + (fire_d * fire_d) / 180.0);
+    vec3  fire_c = vec3(1.00, 0.52, 0.14);
+
+    if (is_vapor > 0.5) {
+        // Sublimating cold-vapor tail trailing behind fast-falling ice chunk
+        float sun_f = 0.55 + 0.45 * u_sun_vis;
+        vec3  col   = mix(vec3(0.84, 0.90, 0.98) * sun_f, fire_c, clamp(fire_k * 0.65, 0.0, 0.70));
+        gl_FragColor = vec4(col, alpha);
+        return;
+    }
+
+    // Two-sided tumbling ice plate shading (sunlit snow-white face + cool blue
+    // shadow face + translucent backlit frost scatter + crisp crystalline glint!)
+    vec3 N = normalize(v_nrm_body + vec3(1e-5, 0.0, 0.0));
+    if (dot(N, V) < 0.0) N = -N;
+
+    float ndl      = max(0.0, dot(N, L));
+    float back_lit = max(0.0, dot(-N, L)) * 0.68; // thin translucent snow-white frost sheet!
+    vec3  H        = normalize(L + V);
+    float spec     = pow(max(0.0, dot(N, H)), 24.0) * (0.50 + 0.50 * v_meta.b);
+
+    vec3 amb_col = vec3(0.76, 0.82, 0.92);
+    vec3 sun_col = vec3(1.00, 0.99, 0.97);
+    vec3 col     = amb_col * (0.62 + 0.26 * u_sun_vis)
+                 + sun_col * ((ndl * 0.72 + back_lit) * (0.35 + 0.65 * u_sun_vis))
+                 + vec3(1.00, 1.00, 1.00) * (spec * 0.85 * u_sun_vis);
+
+    // Warm engine fire glow on falling ice sheets near the H-1 flame
+    col = mix(col, fire_c * 1.18, clamp(fire_k * 0.55, 0.0, 0.62));
+    col = col / (vec3(1.0) + 0.18 * col);
+    gl_FragColor = vec4(col, alpha);
+}
+)GLSL";
+
+struct IceFlake {
+    bool  active   = false;
+    float pos[3]   = {0.0f, 0.0f, 0.0f};
+    float vel[3]   = {0.0f, 0.0f, 0.0f};
+    float rot[3]   = {0.0f, 0.0f, 0.0f};
+    float omega[3] = {0.0f, 0.0f, 0.0f};
+    float size_a   = 0.20f;
+    float size_b   = 0.14f;
+    float drag_k   = 0.055f;
+    float age      = 0.0f;
+    float max_age  = 3.5f;
+    float seed     = 0.0f;
+};
+
+struct IceVertex {
+    float px, py, pz;
+    float nx, ny, nz;
+    float r, g, b, a;
+};
+
+static inline uint32_t xorshift32(uint32_t &state) {
+    uint32_t x = state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    state = x;
+    return x;
+}
+
+static inline float rand01(uint32_t &state) {
+    return static_cast<float>(xorshift32(state) & 0x00FFFFFFu) * (1.0f / 16777216.0f);
+}
+
+static inline float rand_range(uint32_t &state, float lo, float hi) {
+    return lo + (hi - lo) * rand01(state);
+}
+
 } // namespace
 
 // =========================================================================
@@ -1426,52 +1817,226 @@ struct SibPlume::Impl {
     bool      initialized = false;
     GlslProcs gl;
     GLuint    prog        = 0;
+    GLuint    ice_prog    = 0;
     GLuint    depth_tex   = 0;
     int       depth_w     = 0;
     int       depth_h     = 0;
 
-    // Uniform locations
-    GLint loc_inv_mvp    = -1;
-    GLint loc_vp         = -1;
-    GLint loc_cam_body   = -1;
-    GLint loc_sun_body   = -1;
-    GLint loc_sun_vis    = -1;
-    GLint loc_box_min    = -1;
-    GLint loc_box_max    = -1;
-    GLint loc_depth_tex  = -1;
-    GLint loc_time       = -1;
-    GLint loc_vex_mps    = -1;
-    GLint loc_airspeed   = -1;
-    GLint loc_th_in      = -1;
-    GLint loc_th_out     = -1;
-    GLint loc_log_rp     = -1;
-    GLint loc_vac_blend  = -1;
-    GLint loc_tropo_o2   = -1;
-    GLint loc_ieco_only  = -1;
-    GLint loc_theta_pm   = -1;
-    GLint loc_r_max      = -1;
-    GLint loc_x_mach     = -1;
-    GLint loc_total_len  = -1;
-    GLint loc_vent_vis   = -1;
-    GLint loc_retro_th   = -1;
-    GLint loc_retro_dt   = -1;
-    GLint loc_ullage_th  = -1;
-    GLint loc_ullage_dt  = -1;
-    GLint loc_j2_th      = -1;
-    GLint loc_j2_bleed   = -1;
-    GLint loc_j2_seco_v  = -1;
-    GLint loc_j2_vex     = -1;
-    GLint loc_j2_pu      = -1;
-    GLint loc_les_th     = -1;
-    GLint loc_les_dt     = -1;
-    GLint loc_aps_m1     = -1;
-    GLint loc_aps_m3     = -1;
-    GLint loc_h1_dclip   = -1;
-    GLint loc_pad_th     = -1;
-    GLint loc_pad_deluge = -1;
-    GLint loc_pad_h      = -1;
-    GLint loc_pad_tau    = -1;
-    GLint loc_pass_mode  = -1;
+    // Uniform locations (volumetric raymarcher)
+    GLint loc_inv_mvp        = -1;
+    GLint loc_vp             = -1;
+    GLint loc_cam_body       = -1;
+    GLint loc_sun_body       = -1;
+    GLint loc_sun_vis        = -1;
+    GLint loc_box_min        = -1;
+    GLint loc_box_max        = -1;
+    GLint loc_depth_tex      = -1;
+    GLint loc_time           = -1;
+    GLint loc_vex_mps        = -1;
+    GLint loc_airspeed       = -1;
+    GLint loc_th_in          = -1;
+    GLint loc_th_out         = -1;
+    GLint loc_log_rp         = -1;
+    GLint loc_vac_blend      = -1;
+    GLint loc_tropo_o2       = -1;
+    GLint loc_ieco_only      = -1;
+    GLint loc_theta_pm       = -1;
+    GLint loc_r_max          = -1;
+    GLint loc_x_mach         = -1;
+    GLint loc_total_len      = -1;
+    GLint loc_vent_vis       = -1;
+    GLint loc_retro_th       = -1;
+    GLint loc_retro_dt       = -1;
+    GLint loc_ullage_th      = -1;
+    GLint loc_ullage_dt      = -1;
+    GLint loc_j2_th          = -1;
+    GLint loc_j2_bleed       = -1;
+    GLint loc_j2_seco_v      = -1;
+    GLint loc_j2_vex         = -1;
+    GLint loc_j2_pu          = -1;
+    GLint loc_les_th         = -1;
+    GLint loc_les_dt         = -1;
+    GLint loc_aps_m1         = -1;
+    GLint loc_aps_m3         = -1;
+    GLint loc_h1_dclip       = -1;
+    GLint loc_pad_th         = -1;
+    GLint loc_pad_deluge     = -1;
+    GLint loc_pad_h          = -1;
+    GLint loc_pad_tau        = -1;
+    GLint loc_cryo_flow      = -1;
+    GLint loc_cryo_wind_dir  = -1;
+    GLint loc_cryo_humid     = -1;
+    GLint loc_cryo_burst     = -1;
+    GLint loc_cryo_fire      = -1;
+    GLint loc_cryo_mach      = -1;
+    GLint loc_pass_mode      = -1;
+
+    // Uniform locations (3D tumbling ice shader)
+    GLint loc_ice_cam        = -1;
+    GLint loc_ice_sun        = -1;
+    GLint loc_ice_sun_vis    = -1;
+    GLint loc_ice_fire       = -1;
+
+    // Stateful 3D tumbling ice-sheet physics pool (auto-resets & pre-warms on scrub)
+    static constexpr size_t kMaxIceFlakes = 560;
+    mutable std::vector<IceFlake>  ice_pool;
+    mutable std::vector<IceVertex> ice_verts_solid;
+    mutable std::vector<IceVertex> ice_verts_vapor;
+    mutable uint32_t rng_state       = 0xA5205C34u;
+    mutable double   ice_last_met    = -1e9;
+    mutable double   ice_last_v      = 0.0;
+    mutable double   ice_spawn_accum = 0.0;
+
+    void spawn_one_ice_flake(const SibPlumeState &st, double met, float burst_k) const {
+        // Find free slot (or recycle oldest active flake if saturated during ignition cascade)
+        IceFlake *slot = nullptr;
+        float oldest_age = -1.0f;
+        for (auto &f : ice_pool) {
+            if (!f.active) { slot = &f; break; }
+            if (f.age > oldest_age) { oldest_age = f.age; slot = &f; }
+        }
+        if (!slot) return;
+
+        // Exact 4 white S-IB LOX tank centers from asm_sib.obj (R_ctr = 2.375 m, r_tank = 0.889 m):
+        //   +67.5, +157.5, -112.5, -22.5 deg (the 4 alternating black tanks are ambient RP-1!)
+        static constexpr float kLoxTankCtr[4][2] = {
+            { 0.909f,  2.194f},
+            {-2.194f,  0.909f},
+            {-0.909f, -2.194f},
+            { 2.194f, -0.909f},
+        };
+        static constexpr float kLoxTankAng[4] = {
+             1.1780972f,   // +67.5 deg
+             2.7488936f,   // +157.5 deg
+            -1.9634954f,   // -112.5 deg
+            -0.3926991f,   // -22.5 deg
+        };
+
+        // ~78% shed from uninsulated S-IB white LOX tanks, ~22% from S-IVB tank / LOX aft dome
+        const bool from_sib = (rand01(rng_state) < 0.78f);
+        float px, py, pz, nx, ny, nz;
+        if (from_sib) {
+            int ti = static_cast<int>(xorshift32(rng_state) & 3u);
+            // Spawn strictly on the exposed exterior arc (+/- 65 deg around tank outward normal)
+            float ang = kLoxTankAng[ti] + rand_range(rng_state, -1.12f, 1.12f);
+            float ca  = std::cos(ang);
+            float sa  = std::sin(ang);
+            constexpr float r_spawn = 0.905f;
+            px = rand_range(rng_state, 5.6f, 23.85f);
+            py = kLoxTankCtr[ti][0] + r_spawn * ca;
+            pz = kLoxTankCtr[ti][1] + r_spawn * sa;
+            nx = 0.0f; ny = ca; nz = sa;
+        } else {
+            // S-IVB tank (X = 31.6..39.1 m, R = 3.32 m; 65% from lower LOX dome & aft interstage)
+            bool lower_lox = (rand01(rng_state) < 0.65f);
+            px = lower_lox ? rand_range(rng_state, 31.6f, 35.0f)
+                           : rand_range(rng_state, 35.0f, 39.1f);
+            float ang = rand_range(rng_state, 0.0f, 6.2831853f);
+            float ca  = std::cos(ang);
+            float sa  = std::sin(ang);
+            constexpr float r_sivb = 3.33f;
+            py = r_sivb * ca;
+            pz = r_sivb * sa;
+            nx = 0.0f; ny = ca; nz = sa;
+        }
+
+        // Slight radial pop as acoustic vibration / shear breaks the frost sheet free
+        float pop_v = rand_range(rng_state, 0.25f, 1.45f) * (1.0f + 0.95f * burst_k);
+        slot->active   = true;
+        slot->pos[0]   = px;
+        slot->pos[1]   = py;
+        slot->pos[2]   = pz;
+        slot->vel[0]   = rand_range(rng_state, -0.8f, 0.25f);
+        slot->vel[1]   = ny * pop_v + rand_range(rng_state, -0.35f, 0.35f);
+        slot->vel[2]   = nz * pop_v + rand_range(rng_state, -0.35f, 0.35f);
+        slot->rot[0]   = rand_range(rng_state, 0.0f, 6.283f);
+        slot->rot[1]   = rand_range(rng_state, 0.0f, 6.283f);
+        slot->rot[2]   = rand_range(rng_state, 0.0f, 6.283f);
+        slot->omega[0] = rand_range(rng_state, -13.0f, 13.0f);
+        slot->omega[1] = rand_range(rng_state, -13.0f, 13.0f);
+        slot->omega[2] = rand_range(rng_state, -10.0f, 10.0f);
+
+        // Compact frost sheets (~1/3 previous max size, ~3..22 cm across)
+        float scale_b = 1.0f + 0.40f * burst_k * (from_sib ? 1.0f : 0.70f);
+        float base_sz = rand_range(rng_state, 0.032f, 0.110f) * scale_b;
+        slot->size_a  = base_sz * rand_range(rng_state, 0.85f, 1.38f);
+        slot->size_b  = base_sz * rand_range(rng_state, 0.50f, 0.95f);
+        // Flat thin sheets have higher aerodynamic drag than compact chunks
+        slot->drag_k  = rand_range(rng_state, 0.028f, 0.135f);
+        slot->age     = 0.0f;
+        slot->max_age = (st.airspeed_mps > 35.0)
+                        ? rand_range(rng_state, 1.1f, 2.4f)
+                        : rand_range(rng_state, 2.4f, 4.6f);
+        slot->seed    = rand01(rng_state);
+        (void)met; (void)nx;
+    }
+
+    void step_ice_physics(const SibPlumeState &st, double dt, double met_cur,
+                          const float v_air[3], float a_veh_x, float burst_k,
+                          float spawn_rate) const {
+        if (dt <= 1e-6) return;
+        const float dtf = static_cast<float>(dt);
+
+        // Spawn new ice sheets according to acoustic shock / aerodynamic shear schedule
+        ice_spawn_accum += spawn_rate * dt;
+        int n_spawn = static_cast<int>(ice_spawn_accum);
+        ice_spawn_accum -= static_cast<double>(n_spawn);
+        n_spawn = std::min(n_spawn, 24);
+        for (int s = 0; s < n_spawn; ++s) {
+            spawn_one_ice_flake(st, met_cur, burst_k);
+        }
+
+        // Gravity in S-IB body frame + inertial acceleration from ascending Saturn IB
+        const float gx = static_cast<float>(-9.80665 * st.up_dir_body[0]) - a_veh_x;
+        const float gy = static_cast<float>(-9.80665 * st.up_dir_body[1]);
+        const float gz = static_cast<float>(-9.80665 * st.up_dir_body[2]);
+        // Pad ground plane X limit in S-IB body coords (so ice doesn't fall underground)
+        const float x_ground = (st.h_above_pad_m < 140.0)
+                               ? static_cast<float>(1.37 - st.h_above_pad_m - 9.0)
+                               : -62.0f;
+
+        for (auto &f : ice_pool) {
+            if (!f.active) continue;
+            f.age += dtf;
+            if (f.age >= f.max_age || f.pos[0] < std::max(x_ground, -60.0f)) {
+                f.active = false;
+                continue;
+            }
+            float rvx = v_air[0] - f.vel[0];
+            float rvy = v_air[1] - f.vel[1];
+            float rvz = v_air[2] - f.vel[2];
+            float rspd = std::sqrt(rvx * rvx + rvy * rvy + rvz * rvz);
+
+            // Quadratic aerodynamic drag + subtle lateral tumble flutter lift
+            float drag = f.drag_k * rspd;
+            float fl_y = std::sin(f.rot[0] * 2.0f + f.seed * 6.28f) * std::min(rspd * 0.14f, 6.5f);
+            float fl_z = std::cos(f.rot[1] * 2.0f + f.seed * 9.42f) * std::min(rspd * 0.14f, 6.5f);
+
+            f.vel[0] += (gx + drag * rvx) * dtf;
+            f.vel[1] += (gy + drag * rvy + fl_y) * dtf;
+            f.vel[2] += (gz + drag * rvz + fl_z) * dtf;
+
+            f.pos[0] += f.vel[0] * dtf;
+            f.pos[1] += f.vel[1] * dtf;
+            f.pos[2] += f.vel[2] * dtf;
+
+            // Gentle aerodynamic push outside hull if flake drifts inward while beside rocket
+            if (f.pos[0] > 1.5f && f.pos[0] < 42.5f) {
+                float r2 = f.pos[1] * f.pos[1] + f.pos[2] * f.pos[2];
+                if (r2 < 3.24f * 3.24f && r2 > 1e-4f) {
+                    float inv_r = 3.27f / std::sqrt(r2);
+                    f.pos[1] *= inv_r;
+                    f.pos[2] *= inv_r;
+                }
+            }
+
+            // Spin faster when caught in high-speed slipstream
+            float spin_k = 1.0f + std::min(rspd * 0.015f, 2.2f);
+            f.rot[0] += f.omega[0] * spin_k * dtf;
+            f.rot[1] += f.omega[1] * spin_k * dtf;
+            f.rot[2] += f.omega[2] * spin_k * dtf;
+        }
+    }
 
     bool begin_raymarch(int vp_x, int vp_y, int vp_w, int vp_h,
                         const double cam_pos_body[3],
@@ -1607,11 +2172,50 @@ void SibPlume::init() {
     m_impl->loc_aps_m1     = g.get_uniform_loc(p, "u_aps_m1");
     m_impl->loc_aps_m3     = g.get_uniform_loc(p, "u_aps_m3");
     m_impl->loc_h1_dclip   = g.get_uniform_loc(p, "u_h1_dclip");
-    m_impl->loc_pad_th     = g.get_uniform_loc(p, "u_pad_th");
-    m_impl->loc_pad_deluge = g.get_uniform_loc(p, "u_pad_deluge");
-    m_impl->loc_pad_h      = g.get_uniform_loc(p, "u_pad_h");
-    m_impl->loc_pad_tau    = g.get_uniform_loc(p, "u_pad_tau");
-    m_impl->loc_pass_mode  = g.get_uniform_loc(p, "u_pass_mode");
+    m_impl->loc_pad_th        = g.get_uniform_loc(p, "u_pad_th");
+    m_impl->loc_pad_deluge    = g.get_uniform_loc(p, "u_pad_deluge");
+    m_impl->loc_pad_h         = g.get_uniform_loc(p, "u_pad_h");
+    m_impl->loc_pad_tau       = g.get_uniform_loc(p, "u_pad_tau");
+    m_impl->loc_cryo_flow     = g.get_uniform_loc(p, "u_cryo_flow");
+    m_impl->loc_cryo_wind_dir = g.get_uniform_loc(p, "u_cryo_wind_dir");
+    m_impl->loc_cryo_humid    = g.get_uniform_loc(p, "u_cryo_humid");
+    m_impl->loc_cryo_burst    = g.get_uniform_loc(p, "u_cryo_burst");
+    m_impl->loc_cryo_fire     = g.get_uniform_loc(p, "u_cryo_fire");
+    m_impl->loc_cryo_mach     = g.get_uniform_loc(p, "u_cryo_mach");
+    m_impl->loc_pass_mode     = g.get_uniform_loc(p, "u_pass_mode");
+
+    // Compile dedicated 3D tumbling ice-sheet & sublimation-streak shader
+    GLuint ivs = compile_shader(g, GL_VERTEX_SHADER,   kIceVertShaderSrc);
+    GLuint ifs = compile_shader(g, GL_FRAGMENT_SHADER, kIceFragShaderSrc);
+    if (ivs && ifs) {
+        GLuint ip = g.create_program();
+        g.attach_shader(ip, ivs);
+        g.attach_shader(ip, ifs);
+        g.link_program(ip);
+        g.delete_shader(ivs);
+        g.delete_shader(ifs);
+        GLint iok = 0;
+        g.get_program_iv(ip, GL_LINK_STATUS, &iok);
+        if (iok) {
+            m_impl->ice_prog        = ip;
+            m_impl->loc_ice_cam     = g.get_uniform_loc(ip, "u_cam_body");
+            m_impl->loc_ice_sun     = g.get_uniform_loc(ip, "u_sun_body");
+            m_impl->loc_ice_sun_vis = g.get_uniform_loc(ip, "u_sun_vis");
+            m_impl->loc_ice_fire    = g.get_uniform_loc(ip, "u_fire_lvl");
+        } else {
+            char log[1024];
+            GLsizei n = 0;
+            g.get_program_log(ip, sizeof log, &n, log);
+            std::fprintf(stderr, "sib_plume: ice shader link failed: %s\n", log);
+        }
+    } else {
+        if (ivs) g.delete_shader(ivs);
+        if (ifs) g.delete_shader(ifs);
+    }
+
+    m_impl->ice_pool.resize(Impl::kMaxIceFlakes);
+    m_impl->ice_verts_solid.reserve(Impl::kMaxIceFlakes * 18);
+    m_impl->ice_verts_vapor.reserve(Impl::kMaxIceFlakes * 6);
 
     glGenTextures(1, &m_impl->depth_tex);
     glBindTexture(GL_TEXTURE_2D, m_impl->depth_tex);
@@ -1897,7 +2501,7 @@ void SibPlume::render_les(int vp_x, int vp_y, int vp_w, int vp_h,
 void SibPlume::render_pad_plume(int vp_x, int vp_y, int vp_w, int vp_h,
                                 const PadPlumeState &st) const {
     if (!m_impl || m_impl->prog == 0 || vp_w <= 2 || vp_h <= 2) return;
-    if (st.met_sec < -5.2 || st.met_sec > 20.5) return;
+    if (st.met_sec < -5.2 || st.met_sec > 24.0) return;
 
     const double tau    = std::max(0.0, st.met_sec + 3.0);
     const double pad_th = st.liftoff
@@ -1930,6 +2534,299 @@ void SibPlume::render_pad_plume(int vp_x, int vp_y, int vp_w, int vp_h,
     const float bmax[3] = { span_x,  span_y, top_z};
 
     g.uniform1f(m_impl->loc_pass_mode, 6.0f);
+    g.uniform3f(m_impl->loc_box_min, bmin[0], bmin[1], bmin[2]);
+    g.uniform3f(m_impl->loc_box_max, bmax[0], bmax[1], bmax[2]);
+    draw_box_geometry(bmin, bmax);
+
+    m_impl->end_raymarch();
+}
+
+void SibPlume::render_cryo_effects(int vp_x, int vp_y, int vp_w, int vp_h,
+                                   const SibPlumeState &st) const {
+    if (!m_impl || m_impl->prog == 0 || vp_w <= 2 || vp_h <= 2) return;
+    if (st.stage_sep || st.altitude_m > 9500.0) return;
+
+    // Oct 11, 1968 LC-34 launch weather: 82 F (27.8 C), 70 F dewpoint (21.1 C, ~67% RH),
+    // surface winds from the East at 20 knots (10.289 m/s blowing due West = -east_dir).
+    const double alt_m = std::max(0.0, st.altitude_m);
+    const double humid = std::exp(-alt_m / 2500.0) * (1.0 - smoothstep(4200.0, 8800.0, alt_m));
+    const double wind_fade = 1.0 - 0.65 * smoothstep(300.0, 4500.0, alt_m);
+    constexpr double kWind20Kt_mps = 20.0 * 0.51444444; // 10.289 m/s
+
+    const double pad_w = 1.0 - smoothstep(10.0, 48.0, st.airspeed_mps);
+    // Relative airflow vector past the Saturn IB in S-IB body coordinates:
+    //   20 kt due West (-east_dir) + cold-air negative buoyancy (-1.65 m/s * up_dir on pad)
+    //   + aft vehicle slipstream (-airspeed along -X_body)
+    const float v_air[3] = {
+        static_cast<float>(-kWind20Kt_mps * wind_fade * st.east_dir_body[0]
+                           - 1.65 * pad_w * st.up_dir_body[0]
+                           - st.airspeed_mps),
+        static_cast<float>(-kWind20Kt_mps * wind_fade * st.east_dir_body[1]
+                           - 1.65 * pad_w * st.up_dir_body[1]),
+        static_cast<float>(-kWind20Kt_mps * wind_fade * st.east_dir_body[2]
+                           - 1.65 * pad_w * st.up_dir_body[2]),
+    };
+
+    // Pure surface downwind drift direction (20 kt West + gentle cold-air sink)
+    float w_dir[3] = {
+        static_cast<float>(-kWind20Kt_mps * st.east_dir_body[0] - 1.75 * st.up_dir_body[0]),
+        static_cast<float>(-kWind20Kt_mps * st.east_dir_body[1] - 1.75 * st.up_dir_body[1]),
+        static_cast<float>(-kWind20Kt_mps * st.east_dir_body[2] - 1.75 * st.up_dir_body[2]),
+    };
+    float w_len = std::sqrt(w_dir[0] * w_dir[0] + w_dir[1] * w_dir[1] + w_dir[2] * w_dir[2]);
+    if (w_len > 1e-4f) { w_dir[0] /= w_len; w_dir[1] /= w_len; w_dir[2] /= w_len; }
+
+    // H-1 ignition acoustic burst (T-2.8 s .. T+3.5 s) + active plume firelight
+    const H1Regime reg = evaluate_h1_regime(st);
+    const float fire_lvl = clampf(static_cast<float>(reg.active_n / 8.0), 0.0f, 1.0f);
+    const double ign_burst = smoothstep(-2.85, -2.05, st.met_sec)
+                           * (1.0 - smoothstep(0.85, 4.2, st.met_sec));
+
+    // Mach number (for subtle transonic SLA/S-IVB vapor collar if humid)
+    const Atmo at = standard_atmosphere(alt_m);
+    const double a_sound = std::sqrt(1.4 * 287.05287 * at.temp_k);
+    const float mach = static_cast<float>(st.airspeed_mps / std::max(240.0, a_sound));
+
+    // =====================================================================
+    // PART 1: 3D Tumbling Shedding Ice Sheets & Sublimating Vapor Streaks
+    // =====================================================================
+    if (m_impl->ice_prog != 0) {
+        // Ice shedding begins ONLY at H-1 engine ignition (T-2.95 s):
+        //   - Pre-ignition (T < -2.95 s): 0 flakes/sec (no ice shedding on quiet pad)
+        //   - H-1 ignition acoustic shock (T-2.85..+1.2 s): ~48 flakes/sec
+        //   - Hold-down release & tower clear (T+1.2..+8 s): ~26 flakes/sec
+        //   - Early/mid climb aero stripping (T+8..+42 s): ~28 -> 0 flakes/sec
+        const double frost_rem = 1.0 - smoothstep(18.0, 44.0, st.met_sec);
+        double spawn_rate = 0.0;
+        if (st.met_sec >= -2.95 && st.met_sec < 46.0 && alt_m < 8200.0) {
+            double acoustic    = 48.0 * smoothstep(-2.90, -2.20, st.met_sec)
+                                      * (1.0 - smoothstep(0.9, 3.8, st.met_sec));
+            double liftoff_vib = 26.0 * smoothstep(-0.3, 0.4, st.met_sec)
+                                      * (1.0 - smoothstep(4.5, 11.5, st.met_sec));
+            double aero_strip  = 28.0 * smoothstep(2.0, 8.5, st.met_sec) * frost_rem;
+            spawn_rate = (acoustic + liftoff_vib + aero_strip)
+                       * (1.0 - smoothstep(5000.0, 8200.0, alt_m));
+        }
+
+        // Clear any leftover flakes cleanly when rewound before engine ignition
+        if (st.met_sec < -2.95) {
+            for (auto &f : m_impl->ice_pool) f.active = false;
+            m_impl->ice_spawn_accum = 0.0;
+        }
+
+        // Smooth vehicle axial acceleration along +X_body for inertial shedding force
+        float a_veh_x = 0.0f;
+        if (st.liftoff) {
+            a_veh_x = static_cast<float>(clampd(2.35 + 0.32 * std::max(0.0, st.met_sec), 2.35, 22.0));
+        }
+
+        double dt_total = st.met_sec - m_impl->ice_last_met;
+        const bool need_reset = (m_impl->ice_last_met < -1e8)
+                             || (dt_total < -0.05)
+                             || (dt_total > 1.5);
+        if (need_reset) {
+            for (auto &f : m_impl->ice_pool) f.active = false;
+            m_impl->ice_spawn_accum = 0.0;
+            m_impl->rng_state = 0xA5205C34u ^ static_cast<uint32_t>(std::max(0.0, (st.met_sec + 60.0) * 100.0));
+            // Pre-warm ~1.6 s of falling ice so jumps/resets show an active cascade immediately
+            if (spawn_rate > 0.5) {
+                constexpr int kWarmSteps = 40;
+                constexpr double kWarmDt = 0.04;
+                for (int w = 0; w < kWarmSteps; ++w) {
+                    m_impl->step_ice_physics(st, kWarmDt, st.met_sec, v_air, a_veh_x,
+                                             static_cast<float>(ign_burst),
+                                             static_cast<float>(spawn_rate));
+                }
+            }
+        } else if (dt_total > 1e-6) {
+            // Substep at <= 0.025 s for smooth, rock-solid trajectories even at low FPS
+            int n_sub = std::max(1, std::min(12, static_cast<int>(std::ceil(dt_total / 0.025))));
+            double sub_dt = dt_total / static_cast<double>(n_sub);
+            for (int s = 0; s < n_sub; ++s) {
+                m_impl->step_ice_physics(st, sub_dt, st.met_sec, v_air, a_veh_x,
+                                         static_cast<float>(ign_burst),
+                                         static_cast<float>(spawn_rate));
+            }
+        }
+        m_impl->ice_last_met = st.met_sec;
+        m_impl->ice_last_v   = st.airspeed_mps;
+
+        // Build dynamic vertex arrays: 3D irregular 6-sided tumbling frost plates
+        // + soft sublimating cold-vapor streaks behind fast-falling shards
+        m_impl->ice_verts_solid.clear();
+        m_impl->ice_verts_vapor.clear();
+
+        const float camx = static_cast<float>(st.cam_pos_body[0]);
+        const float camy = static_cast<float>(st.cam_pos_body[1]);
+        const float camz = static_cast<float>(st.cam_pos_body[2]);
+
+        for (const auto &f : m_impl->ice_pool) {
+            if (!f.active) continue;
+            float life_u = clampf(f.age / f.max_age, 0.0f, 1.0f);
+            float alpha  = clampf(smoothstep(0.0, 0.04, static_cast<double>(life_u))
+                                  * (1.0 - smoothstep(0.72, 1.0, static_cast<double>(life_u))), 0.0, 1.0);
+            if (alpha < 0.02f) continue;
+
+            // Compute orthonormal 3D rotation basis from Euler angles (rot[0], rot[1], rot[2])
+            float cx = std::cos(f.rot[0]), sx = std::sin(f.rot[0]);
+            float cy = std::cos(f.rot[1]), sy = std::sin(f.rot[1]);
+            float cz = std::cos(f.rot[2]), sz = std::sin(f.rot[2]);
+            // Basis vectors (u, v = flake plane; n = plate face normal)
+            float ux = cy * cz;
+            float uy = cy * sz;
+            float uz = -sy;
+            float vx = sx * sy * cz - cx * sz;
+            float vy = sx * sy * sz + cx * cz;
+            float vz = sx * cy;
+            float nx = cx * sy * cz + sx * sz;
+            float ny = cx * sy * sz - sx * cz;
+            float nz = cx * cy;
+
+            // 6 irregular jagged polygon vertices around the plate perimeter (triangle fan -> 4 tris)
+            float px_v[6], py_v[6], pz_v[6];
+            for (int k = 0; k < 6; ++k) {
+                float a = static_cast<float>(k) * (6.2831853f / 6.0f) + f.seed * 6.283f;
+                // Deterministic per-corner jaggedness so every ice sheet looks broken/natural
+                float jag = 0.68f + 0.44f * std::abs(std::sin(f.seed * 37.1f + static_cast<float>(k) * 2.17f));
+                float ca = std::cos(a) * f.size_a * jag;
+                float sa = std::sin(a) * f.size_b * jag;
+                px_v[k] = f.pos[0] + ux * ca + vx * sa;
+                py_v[k] = f.pos[1] + uy * ca + vy * sa;
+                pz_v[k] = f.pos[2] + uz * ca + vz * sa;
+            }
+            for (int k = 1; k < 5; ++k) {
+                m_impl->ice_verts_solid.push_back({px_v[0],     py_v[0],     pz_v[0],     nx, ny, nz, alpha, 0.0f, f.seed, 1.0f});
+                m_impl->ice_verts_solid.push_back({px_v[k],     py_v[k],     pz_v[k],     nx, ny, nz, alpha, 0.0f, f.seed, 1.0f});
+                m_impl->ice_verts_solid.push_back({px_v[k + 1], py_v[k + 1], pz_v[k + 1], nx, ny, nz, alpha, 0.0f, f.seed, 1.0f});
+            }
+
+            // Subtle sublimating cold-vapor streak quad trailing behind fast-moving shards
+            float spd = std::sqrt(f.vel[0] * f.vel[0] + f.vel[1] * f.vel[1] + f.vel[2] * f.vel[2]);
+            if (spd > 6.5f && humid > 0.08) {
+                float inv_s = 1.0f / spd;
+                float tx = -f.vel[0] * inv_s;
+                float ty = -f.vel[1] * inv_s;
+                float tz = -f.vel[2] * inv_s;
+                // Billboard perpendicular vector orthogonal to trail dir & camera view dir
+                float to_cx = camx - f.pos[0];
+                float to_cy = camy - f.pos[1];
+                float to_cz = camz - f.pos[2];
+                float sx_b = ty * to_cz - tz * to_cy;
+                float sy_b = tz * to_cx - tx * to_cz;
+                float sz_b = tx * to_cy - ty * to_cx;
+                float slen = std::sqrt(sx_b * sx_b + sy_b * sy_b + sz_b * sz_b);
+                if (slen > 1e-4f) {
+                    sx_b /= slen; sy_b /= slen; sz_b /= slen;
+                    float tail_len = clampf(spd * 0.024f, 0.18f, 2.0f);
+                    float w0 = std::max(f.size_a, f.size_b) * 0.78f;
+                    float w1 = w0 * 2.2f;
+                    float va = alpha * static_cast<float>(humid) * clampf((spd - 6.5f) / 26.0f, 0.0f, 1.0f) * 0.30f;
+                    float p0x = f.pos[0], p0y = f.pos[1], p0z = f.pos[2];
+                    float p1x = p0x + tx * tail_len;
+                    float p1y = p0y + ty * tail_len;
+                    float p1z = p0z + tz * tail_len;
+                    IceVertex q00{p0x - sx_b * w0, p0y - sy_b * w0, p0z - sz_b * w0, 0, 0, 1, va,   1.0f, 0.0f, 1.0f};
+                    IceVertex q01{p0x + sx_b * w0, p0y + sy_b * w0, p0z + sz_b * w0, 0, 0, 1, va,   1.0f, 0.0f, 1.0f};
+                    IceVertex q11{p1x + sx_b * w1, p1y + sy_b * w1, p1z + sz_b * w1, 0, 0, 1, 0.0f, 1.0f, 0.0f, 1.0f};
+                    IceVertex q10{p1x - sx_b * w1, p1y - sy_b * w1, p1z - sz_b * w1, 0, 0, 1, 0.0f, 1.0f, 0.0f, 1.0f};
+                    m_impl->ice_verts_vapor.push_back(q00);
+                    m_impl->ice_verts_vapor.push_back(q01);
+                    m_impl->ice_verts_vapor.push_back(q11);
+                    m_impl->ice_verts_vapor.push_back(q00);
+                    m_impl->ice_verts_vapor.push_back(q11);
+                    m_impl->ice_verts_vapor.push_back(q10);
+                }
+            }
+        }
+
+        if (!m_impl->ice_verts_solid.empty() || !m_impl->ice_verts_vapor.empty()) {
+            const auto &g = m_impl->gl;
+            glPushAttrib(GL_ALL_ATTRIB_BITS);
+            glDisable(GL_LIGHTING);
+            glDisable(GL_TEXTURE_2D);
+            glDisable(GL_CULL_FACE);
+            glEnable(GL_DEPTH_TEST);
+            glDepthFunc(GL_LESS);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+            g.use_program(m_impl->ice_prog);
+            g.uniform3f(m_impl->loc_ice_cam, camx, camy, camz);
+            g.uniform3f(m_impl->loc_ice_sun,
+                        static_cast<float>(st.sun_dir_body[0]),
+                        static_cast<float>(st.sun_dir_body[1]),
+                        static_cast<float>(st.sun_dir_body[2]));
+            g.uniform1f(m_impl->loc_ice_sun_vis, st.sun_vis);
+            g.uniform1f(m_impl->loc_ice_fire,    fire_lvl);
+
+            glEnableClientState(GL_VERTEX_ARRAY);
+            glEnableClientState(GL_NORMAL_ARRAY);
+            glEnableClientState(GL_COLOR_ARRAY);
+            glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+
+            // Soft sublimation streaks first (no depth write)
+            if (!m_impl->ice_verts_vapor.empty()) {
+                glDepthMask(GL_FALSE);
+                const IceVertex *vp = m_impl->ice_verts_vapor.data();
+                glVertexPointer(3, GL_FLOAT, sizeof(IceVertex), &vp->px);
+                glNormalPointer(GL_FLOAT,    sizeof(IceVertex), &vp->nx);
+                glColorPointer (4, GL_FLOAT, sizeof(IceVertex), &vp->r);
+                glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(m_impl->ice_verts_vapor.size()));
+            }
+            // Crisp 3D tumbling ice plates (depth-tested & depth-written)
+            if (!m_impl->ice_verts_solid.empty()) {
+                glDepthMask(GL_TRUE);
+                const IceVertex *sp = m_impl->ice_verts_solid.data();
+                glVertexPointer(3, GL_FLOAT, sizeof(IceVertex), &sp->px);
+                glNormalPointer(GL_FLOAT,    sizeof(IceVertex), &sp->nx);
+                glColorPointer (4, GL_FLOAT, sizeof(IceVertex), &sp->r);
+                glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(m_impl->ice_verts_solid.size()));
+            }
+
+            glDisableClientState(GL_COLOR_ARRAY);
+            glDisableClientState(GL_NORMAL_ARRAY);
+            glDisableClientState(GL_VERTEX_ARRAY);
+            g.use_program(0);
+            glDepthMask(GL_TRUE);
+            glPopAttrib();
+        }
+    }
+
+    // =====================================================================
+    // PART 2: Volumetric Raymarched Ambient Air Condensation Clouds (Pass 7)
+    // =====================================================================
+    if (humid < 0.015) return;
+
+    if (!m_impl->begin_raymarch(vp_x, vp_y, vp_w, vp_h,
+                                st.cam_pos_body, st.sun_dir_body,
+                                st.sun_vis, st.met_sec)) {
+        return;
+    }
+
+    const auto &g = m_impl->gl;
+    g.uniform1f(m_impl->loc_airspeed,      static_cast<float>(st.airspeed_mps));
+    g.uniform3f(m_impl->loc_cryo_flow,     v_air[0], v_air[1], v_air[2]);
+    g.uniform3f(m_impl->loc_cryo_wind_dir, w_dir[0], w_dir[1], w_dir[2]);
+    g.uniform1f(m_impl->loc_cryo_humid,    static_cast<float>(humid));
+    g.uniform1f(m_impl->loc_cryo_burst,    static_cast<float>(ign_burst));
+    g.uniform1f(m_impl->loc_cryo_fire,     fire_lvl);
+    g.uniform1f(m_impl->loc_cryo_mach,     mach);
+
+    // Adaptive tight AABB covering the 1/2-reach downwind pad drift & trailing ascent veil
+    const float asc_w = static_cast<float>(smoothstep(3.5, 28.0, st.airspeed_mps));
+    const float reach = static_cast<float>(12.8 * pad_w + 8.5 * asc_w);
+    const float x_min = (asc_w > 0.05f) ? -21.0f : 0.0f;
+    const float x_max = (mach > 0.84f && mach < 1.12f) ? 48.0f : 43.0f;
+    // Expand YZ asymmetrically in the downwind direction on the pad to keep raymarch dense!
+    float ymin = -std::max(8.5f, (w_dir[1] < 0.0f ? -w_dir[1] * reach : 0.0f) + 6.0f);
+    float ymax =  std::max(8.5f, (w_dir[1] > 0.0f ?  w_dir[1] * reach : 0.0f) + 6.0f);
+    float zmin = -std::max(8.5f, (w_dir[2] < 0.0f ? -w_dir[2] * reach : 0.0f) + 6.0f);
+    float zmax =  std::max(8.5f, (w_dir[2] > 0.0f ?  w_dir[2] * reach : 0.0f) + 6.0f);
+
+    const float bmin[3] = {x_min, ymin, zmin};
+    const float bmax[3] = {x_max, ymax, zmax};
+
+    g.uniform1f(m_impl->loc_pass_mode, 7.0f);
     g.uniform3f(m_impl->loc_box_min, bmin[0], bmin[1], bmin[2]);
     g.uniform3f(m_impl->loc_box_max, bmax[0], bmax[1], bmax[2]);
     draw_box_geometry(bmin, bmax);
