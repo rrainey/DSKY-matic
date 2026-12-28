@@ -911,13 +911,16 @@ void MapView::render(float x_scene, float y_scene, float w_scene, float h_scene,
         }
     }
 
-    // 3. Lower-right 1/6 inset just above the timeline: 3D vehicle by default,
+    // 3. Lower-right inset just above the timeline: 3D vehicle by default,
     //    or Earth map when swapped via 'V' (hideable via 'I').
+    //    Size is anchored to the original 873x568 1/6-area fraction of px_w
+    //    (sqrt(568 / (873 * 6)) ≈ 0.3293) so vertical expansion of the main
+    //    view does not scale up the inset.
     if (have_vehicle && m_impl->inset_visible) {
+        constexpr float kInsetWidthFraction = 0.3293f;
         const float inset_margin = 10.0f;
         const float inset_bottom = tl_y + 18.0f;  // clears timeline ticks (tl_y + 8)
-        float inset_side = std::sqrt(static_cast<float>(px_w) *
-                                     static_cast<float>(px_h) / 6.0f);
+        float inset_side = static_cast<float>(px_w) * kInsetWidthFraction;
         const float max_side_h = std::max(1.0f, static_cast<float>(px_h) - inset_bottom - 60.0f);
         const float max_side_w = std::max(1.0f, static_cast<float>(px_w) * 0.45f);
         inset_side = std::min({inset_side, max_side_h, max_side_w});

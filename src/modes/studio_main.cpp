@@ -111,8 +111,8 @@ static unsigned int        g_patch_tex = 0;
 static int                 g_patch_w   = 0;
 static int                 g_patch_h   = 0;
 constexpr float            kPatchCenterX   = 1200.0f;  // scene coords
-constexpr float            kPatchCenterYTD = 119.0f;   // from top of scene
-constexpr float            kPatchHeightPx  = 210.0f;   // at default (native) window size
+constexpr float            kPatchCenterYTD = 88.0f;    // from top of scene
+constexpr float            kPatchHeightPx  = 158.0f;   // at default (native) window size
 
 // Known launch-site lat/lon used for pre-liftoff camera framing (the
 // plant's ECI_to_LLA chain returns NaN until bLiftoff goes true).

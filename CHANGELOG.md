@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.12] - 2026-12-28
+
+### Changed
+- **Enlarged Debug Pane Text & Taller Main View Layout** ([`data/panel/panel.json`](data/panel/panel.json), [`src/core/panel_render.cpp`](src/core/panel_render.cpp), [`src/modes/studio_main.cpp`](src/modes/studio_main.cpp), [`src/core/map_view.cpp`](src/core/map_view.cpp)):
+  - Increased `DebugWindow` text cell size by 20% (`cell_w`: `10 → 12`, `cell_h`: `15 → 18`) and enabled automatic stroke-font rendering whenever `cell_h > 15` so the enlarged text applies even without `--max-window`.
+  - Expanded `StatusWindow` (the main view pane) vertically by 54 scene units (~90 screen pixels at `2560×1440` maximized; height `568 → 622`) and tightened `DebugWindow` height (`221 → 167`) while keeping all 9 debug lines cleanly displayed.
+  - Scaled and recentered the Apollo 7 mission patch (`kPatchHeightPx`: `210 → 158`, `kPatchCenterYTD`: `119 → 88`) to avoid clipping above the enlarged view pane.
+  - Anchored the lower-right inset subwindow size to the original width fraction (`0.3293 × px_w`) so the added vertical height is dedicated exclusively to the main view without scaling up the inset.
+
 ## [1.1.11] - 2026-12-26
 
 ### Added

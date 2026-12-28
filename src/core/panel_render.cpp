@@ -120,9 +120,10 @@ void draw_textbox_content(const SceneNode &n) {
     const float cell_w = n.cell_w * g_font_scale;
     const float cell_h = n.cell_h * g_font_scale;
 
-    // Use the bitmap path only when font_scale is 1.0 AND the renderer
-    // isn't being forced onto stroke fonts for a stretched window.
-    const bool use_bitmap = (g_font_scale <= 1.0f) && !g_use_stroke_fonts;
+    // Use the bitmap path only when the effective cell fits the largest
+    // fixed-width GLUT bitmap font (9x15) AND the renderer isn't being
+    // forced onto stroke fonts for a stretched window.
+    const bool use_bitmap = (cell_h <= 15.0f) && (g_font_scale <= 1.0f) && !g_use_stroke_fonts;
     if (use_bitmap) {
         // Original path: GLUT bitmap fonts.  Fixed pixel size, no scale
         // transform needed, cheap to draw.  8x13 or 9x15 based on the
@@ -169,7 +170,7 @@ void draw_textbox_content(const SceneNode &n) {
         const float sx = eff_cell_w / kStrokeAdvance;
         const float sy = cell_h     / kStrokeHeight;
 
-        glLineWidth(std::max(1.0f, g_font_scale * 0.75f));
+        glLineWidth(std::max(1.0f, (cell_h / 15.0f) * 0.75f));
 
         float x = 2.0f;
         float y = box_h - cell_h;
